@@ -43,7 +43,6 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
 
@@ -64,6 +63,13 @@ public class JarvisService extends Service {
     private Runnable afterSpeaking, pending;
     private Command.Kind which; // set while waiting for you to say which person
     private int turn;
+    private int job, jobs; // the piece of work going on now, 0 when there is none
+    private long life; // when that work last showed progress
+    private boolean acting; // true once it has touched the screen
+    private String lastSaid = "";
+    private Runnable refused;
+    private volatile java.util.concurrent.CompletableFuture<String> waiting;
+    private TextView left, right;
     private LinearLayout panel;
     private CoreView core;
     private TextView line, sub;
@@ -96,7 +102,7 @@ public class JarvisService extends Service {
     }
 
     @Override public void onDestroy() {
-        on = null; wakeOn = false; turn++; mind.stop();
+        on = null; wakeOn = false; turn++; endJob();
         deaf(); hide();
         if (speech != null) speech.destroy();
         voice.shutdown();
@@ -109,16 +115,20 @@ public class JarvisService extends Service {
         NotificationManager m = getSystemService(NotificationManager.class);
         m.createNotificationChannel(new NotificationChannel("ear", "Hey Jarvis", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE), talk = PendingIntent.getService(this, 1, new Intent(this, JarvisService.class).setAction(TALK), PendingIntent.FLAG_IMMUTABLE), off = PendingIntent.getService(this, 2, new Intent(this, JarvisService.class).setAction(OFF), PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, "ear").setSmallIcon(R.drawable.ic_core).setContentTitle("Say \"Hey Jarvis\"").setContentText("Listening on this tablet only").setContentIntent(open).setOngoing(true).setColor(0xFF0B6A94)
+        return new Notification.Builder(this, "ear").setSmallIcon(R.drawable.ic_core).setContentTitle("Say \"Jarvis\"").setContentText("Listening on this tablet only").setContentIntent(open).setOngoing(true).setColor(0xFF0B6A94)
             .addAction(new Notification.Action.Builder(null, "Talk now", talk).build()).addAction(new Notification.Action.Builder(null, "Turn off", off).build()).build();
     }
 
     /* ---------- waiting for its name ---------- */
 
     private void rest() {
-        busy = false; pending = null; which = null; follow = false; looked = false;
+        busy = false; pending = null; refused = null; which = null; follow = false; looked = false; job = 0;
         hide();
         if (!wakeOn) { stopSelf(); return; }
+        startEar();
+    }
+
+    private void startEar() {
         if (ear != null) return;
         Thread t = new Thread(this::listen, "ear");
         ear = t;
@@ -169,8 +179,8 @@ public class JarvisService extends Service {
         } catch (InterruptedException ignored) {
         } catch (Exception | UnsatisfiedLinkError e) {
             Log.add("Listening stopped: " + e.getClass().getSimpleName() + " " + e.getMessage());
-            if (ear == me) { ear = null; ui.post(this::stopSelf); }
-        } finally { if (mic != null) { try { mic.stop(); } catch (IllegalStateException ignored) { } mic.release(); } if (called) ui.post(() -> { if (on == this) wake(); }); }
+            if (ear == me) { ear = null; ui.post(() -> { if (!busy) stopSelf(); }); }
+        } finally { if (mic != null) { try { mic.stop(); } catch (IllegalStateException ignored) { } mic.release(); } if (called) ui.post(() -> { if (on == this) { if (busy) interrupt(); else wake(); } }); }
     }
 
     /* ---------- one conversation ---------- */
@@ -179,26 +189,41 @@ public class JarvisService extends Service {
         if (busy) return;
         busy = true; pending = null; which = null;
         deaf();
+        if (Mind.ready(this)) mind.warm();
         Log.add("Awake");
         show("Yes, boss?", "");
         hearWords();
     }
 
-    void cancel() { turn++; mind.stop(); if (speech != null) speech.cancel(); voice.stop(); afterSpeaking = null; Log.add("Stopped"); rest(); }
+    /** Ends the work going on now. Nothing it still had planned will happen. */
+    private void endJob() { job = 0; acting = false; mind.stop(); java.util.concurrent.CompletableFuture<String> w = waiting; if (w != null) w.complete("Stopped"); }
+
+    /** You said "Jarvis" or tapped Talk while it was busy. It drops what it was doing and listens. */
+    void interrupt() {
+        Log.add("You cut in");
+        turn++; endJob(); voice.stop(); afterSpeaking = null; pending = null; refused = null; which = null; queued = 0; follow = true;
+        show("Yes, boss?", "");
+        hearWords();
+    }
+
+    void cancel() { turn++; endJob(); if (speech != null) speech.cancel(); voice.stop(); afterSpeaking = null; Log.add("Stopped"); rest(); }
 
     /** How long Jarvis waits for you to start talking. */
     static final long PATIENCE = 10000;
     private long until;
 
-    private void hearWords() { until = SystemClock.elapsedRealtime() + PATIENCE; openEar(); }
+    private void hearWords() { part = ""; until = SystemClock.elapsedRealtime() + PATIENCE; openEar(); }
 
     /** Android stops listening after a few quiet seconds, so this starts again until the time is up. */
     private void again() { int mine = turn; ui.postDelayed(() -> { if (mine == turn) openEar(); }, 250); }
 
     private void openEar() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { say("This tablet has no speech service, so I can't understand words yet.", this::rest); return; }
+        deaf();
+        soFar = "";
         int mine = ++turn;
         if (core != null) core.mode(CoreView.LISTEN);
+        buttons();
         if (speech != null) speech.destroy();
         speech = SpeechRecognizer.createSpeechRecognizer(this);
         speech.setRecognitionListener(new RecognitionListener() {
@@ -207,16 +232,53 @@ public class JarvisService extends Service {
             @Override public void onRmsChanged(float db) { if (mine == turn && core != null) core.level((db + 2) / 12); }
             @Override public void onBufferReceived(byte[] b) { }
             @Override public void onEndOfSpeech() { if (mine == turn && core != null) core.mode(CoreView.THINK); }
-            @Override public void onPartialResults(Bundle b) { if (mine == turn) { String s = first(b); if (!s.isEmpty() && line != null) line.setText(s); } }
+            @Override public void onPartialResults(Bundle b) { if (mine == turn) { String s = first(b); if (!s.isEmpty() && line != null) line.setText((part + " " + s).trim()); early(s, mine); } }
             @Override public void onEvent(int t, Bundle b) { }
-            @Override public void onResults(Bundle b) { if (mine != turn) return; turn++; String s = first(b); if (!s.isEmpty()) heard(s); else if (SystemClock.elapsedRealtime() < until) again(); else missed(); }
+            @Override public void onResults(Bundle b) { if (mine != turn) return; turn++; String s = first(b); if (!s.isEmpty()) gather(s); else if (!part.isEmpty()) { if (SystemClock.elapsedRealtime() < until) again(); else finish(); } else if (SystemClock.elapsedRealtime() < until) again(); else missed(); }
             @Override public void onError(int e) { if (mine != turn) return; turn++;
                 boolean quiet = e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT, net = e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT || e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS;
+                if (!part.isEmpty() && (net || SystemClock.elapsedRealtime() >= until)) { finish(); return; }
                 if (!net && SystemClock.elapsedRealtime() < until) { again(); return; }
                 Log.add(quiet ? "Nobody spoke" : "Speech error " + e);
                 if (quiet) missed(); else say(e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ? "I need internet to understand words." : "The speech service had a problem.", JarvisService.this::rest); }
         });
-        speech.startListening(languages(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName())));
+        speech.startListening(languages(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName())));
+    }
+
+    private String soFar = "", part = "";
+
+    /** Joins what you say across pauses. Something clear is done at once. Anything else waits, in case you are still thinking. */
+    private void gather(String s) {
+        String all = (part + " " + s).trim();
+        boolean mid = Command.unfinished(all);
+        if (pending != null || which != null) { part = ""; heard(all); return; }
+        if (Command.onlyName(all)) { if (line != null) line.setText("Yes, boss?"); hearWords(); return; }
+        Command c = Command.parse(all);
+        List<Command> l = Command.steps(all);
+        if (!mid && (!c.open() || c.kind == Command.Kind.CALL || c.kind == Command.Kind.VIDEO) && quick(c) || !mid && l != null && l.size() > 1 && !l.get(l.size() - 1).open() && doable(l)) { part = ""; heard(all); return; }
+        part = all;
+        long wait = mid ? 5000 : c.kind == Command.Kind.UNKNOWN ? 2500 : 1200;
+        until = SystemClock.elapsedRealtime() + wait;
+        openEar();
+        if (line != null) line.setText(all);
+        int mine = turn;
+        ui.postDelayed(() -> { if (mine == turn && soFar.isEmpty() && !part.isEmpty()) finish(); }, wait);
+    }
+    private void finish() { String all = part; part = ""; turn++; if (speech != null) speech.cancel(); heard(all); }
+
+    /** A short command that is already clear doesn't have to wait for the long silence at the end. */
+    private void early(String s, int mine) {
+        if (s.equals(soFar)) return;
+        soFar = s;
+        if (s.isEmpty() || !part.isEmpty() || Command.unfinished(s)) return;
+        ui.postDelayed(() -> {
+            if (mine != turn || !s.equals(soFar)) return;
+            boolean clear;
+            if (pending != null) clear = Command.plain(s).matches("yes|yeah|yep|no|nope|okay|ok|sure|ya|iya|tidak|jangan");
+            else { Command c = Command.parse(s); clear = which == null && (c.open() ? c.kind == Command.Kind.UNKNOWN && Hands.on != null && Command.plain(s).split(" ").length <= 3 && Hands.on.target(Command.clean(s), true) != null : quick(c)); }
+            if (!clear) return;
+            turn++; speech.cancel(); heard(s);
+        }, 1200);
     }
 
     /** Listens for the language you picked, and asks newer Android to notice when you switch to the other one. */
@@ -228,26 +290,167 @@ public class JarvisService extends Service {
 
     private static String first(Bundle b) { ArrayList<String> l = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); return l == null || l.isEmpty() ? "" : l.get(0).trim(); }
 
-    private void missed() { if (follow && pending == null) { rest(); return; } say(pending != null ? "I didn't hear a yes, so I won't do it." : "I didn't catch that.", this::rest); }
+    private void missed() {
+        if (follow && pending == null) { rest(); return; }
+        if (pending != null && refused != null) { answer(false); return; }
+        say(pending != null ? "I didn't hear a yes, so I won't do it." : "I didn't catch that.", this::rest);
+    }
+
+    /** A yes or no, spoken or tapped. */
+    void answer(boolean yes) {
+        Runnable go = pending, no = refused;
+        if (go == null) return;
+        pending = null; refused = null; turn++; voice.stop(); afterSpeaking = null; if (speech != null) speech.cancel();
+        if (yes) go.run(); else if (no != null) no.run(); else say("Okay, I won't.", this::more);
+    }
 
     void heard(String s) {
         Log.add("You said: " + s);
         if (line != null) line.setText(s);
-        if (pending != null) {
-            Runnable go = pending;
-            pending = null;
-            if (Command.yes(s)) go.run(); else say("Okay, I won't.", this::more);
-            return;
-        }
+        if (pending != null) { answer(Command.yes(s)); return; }
+        if (Command.onlyName(s)) { hearWords(); return; } // you said its name again, nothing more
+        lastSaid = s;
         Command c = Command.parse(s);
         if (which != null && c.kind != Command.Kind.STOP) { Command.Kind k = which; which = null; call(c.kind == Command.Kind.UNKNOWN ? c.what : Command.clean(s), k == Command.Kind.VIDEO); return; }
         which = null;
+        if (c.kind == Command.Kind.TAKEOVER) { takeOver(c.what); return; }
+        if (c.kind == Command.Kind.RELEASE) { Mind.box(this).edit().putBoolean("takeover", false).apply(); say("Takeover is off.", this::more); return; }
+        if (c.kind == Command.Kind.DEVICE) { if (device(c.what)) { if (!c.what.equals("lock_screen")) more(); else rest(); } else say("Turn on Jarvis hands in the app first.", this::more); return; }
+        List<Command> l = Command.steps(s);
+        if (c.kind == Command.Kind.READ && Hands.on != null && Hands.on.screen() != null && Mind.ready(this) && Mind.box(this).getBoolean("takeover", false)) { think("Look at my screen and tell me in one short sentence what I am looking at, the way a friend would. No lists."); return; }
+        if (l == null && c.kind == Command.Kind.TOOL) { l = new ArrayList<>(); l.add(c); }
+        if (l == null && Hands.on != null && Command.plain(s).split(" ").length <= 4 && Hands.on.target(Command.clean(s), true) != null) { l = new ArrayList<>(); l.add(new Command(Command.Kind.TAP, Command.clean(s))); } // you just named something you can see
+        if (c.kind == Command.Kind.TOOL && l.size() == 1) { tool(c, "", bad -> { if (bad.isEmpty()) { mind.lately(s); if (c.what.equals("play") || c.what.equals("music") && c.with.optString("action").equals("play")) rest(); else more(); } else say(bad, this::more); }); return; }
+        if (l != null && local(l) && doable(l)) { run(l, 0, s, job = ++jobs); return; }
         if (Mind.ready(this) && !quick(c)) { think(s); return; }
         act(c);
     }
 
+    /* ---------- steps done right here, without Gemini ---------- */
+
+    private static boolean local(List<Command> l) { Command.Kind k = l.get(0).kind; return l.size() > 1 || k == Command.Kind.TYPE || k == Command.Kind.SEARCH || k == Command.Kind.TAP || k == Command.Kind.HOLD || k == Command.Kind.OPEN; }
+
+    /** The app you mean, or nothing. An exact name is needed when something on the screen fits too. */
+    private ResolveInfo app(String what) {
+        List<ResolveInfo> a = apps(); List<String> n = new ArrayList<>(); for (ResolveInfo x : a) n.add(x.loadLabel(getPackageManager()).toString());
+        List<Integer> m = Command.match(what, n);
+        if (m.isEmpty()) return null;
+        return Command.same(what, n.get(m.get(0))) || Hands.on == null || Hands.on.target(what, true) == null ? a.get(m.get(0)) : null;
+    }
+
+    /** Runs one of the clear jobs. The answer is empty when it worked. */
+    private void tool(Command c, String app, java.util.function.Consumer<String> d) {
+        try { if (c.what.equals("play") && c.with.optString("app").isEmpty()) c.with.put("app", app); } catch (org.json.JSONException ignored) { }
+        String t = use(c.what, c.with);
+        if (sub != null) sub.setText("");
+        d.accept(t.matches("(Done|Sent|Opened|Playing|Now).*") ? "" : t);
+    }
+
+    /** Things the tablet itself does. */
+    private boolean device(String what) {
+        Log.add("Tablet: " + what);
+        if (what.startsWith("volume") || what.equals("mute")) { getSystemService(AudioManager.class).adjustStreamVolume(AudioManager.STREAM_MUSIC, what.equals("volume_up") ? AudioManager.ADJUST_RAISE : what.equals("volume_down") ? AudioManager.ADJUST_LOWER : AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI); return true; }
+        Hands h = Hands.on;
+        if (h == null) return false;
+        if (what.equals("screenshot")) { // the pop-up steps aside, so it isn't in the picture
+            LinearLayout p = panel;
+            if (p != null) p.setVisibility(android.view.View.INVISIBLE);
+            ui.postDelayed(() -> { boolean ok = h.performGlobalAction(Hands.GLOBAL_ACTION_TAKE_SCREENSHOT); Log.add("Screenshot: " + (ok ? "taken" : "Android refused")); }, 300);
+            ui.postDelayed(() -> { if (p != null) p.setVisibility(android.view.View.VISIBLE); }, 1500);
+            return true;
+        }
+        return h.performGlobalAction(what.equals("recent_apps") ? Hands.GLOBAL_ACTION_RECENTS : what.equals("notifications") ? Hands.GLOBAL_ACTION_NOTIFICATIONS : what.equals("quick_settings") ? Hands.GLOBAL_ACTION_QUICK_SETTINGS : Hands.GLOBAL_ACTION_LOCK_SCREEN);
+    }
+
+    private boolean doable(List<Command> l) {
+        for (int i = 0; i < l.size(); i++) { Command.Kind k = l.get(i).kind; boolean later = i > 0 && (k == Command.Kind.OPEN || k == Command.Kind.TAP); if (!later && !quick(l.get(i)) || i < l.size() - 1 && (k == Command.Kind.CALL || k == Command.Kind.VIDEO || k == Command.Kind.READ || k == Command.Kind.MORE || k == Command.Kind.STOP)) return false; }
+        return Hands.on != null && !getSystemService(KeyguardManager.class).isKeyguardLocked() && Settings.canDrawOverlays(this);
+    }
+
+    private void run(List<Command> l, int i, String said, int mine) {
+        Hands h = Hands.on;
+        if (mine != job) return;
+        if (h == null) { stuck(said, i, "Jarvis hands was turned off."); return; }
+        if (i == l.size()) { Log.add("Did it"); mind.lately(said); more(); return; } // you can see it happened, so no need to say so
+        Command c = l.get(i);
+        Runnable next = () -> h.settle(() -> run(l, i + 1, said, mine));
+        acting = true;
+        if (c.kind == Command.Kind.OPEN && i + 1 < l.size() && l.get(i + 1).what.equals("play")) { run(l, i + 1, said, mine); return; } // playing opens the app itself
+        switch (c.kind) {
+            case OPEN: {
+                ResolveInfo x = app(c.what);
+                if (x == null) { touch(l, i, said, mine, next); return; }
+                doing("Opening " + x.loadLabel(getPackageManager()));
+                if (!start(launch(x))) { stuck(said, i, "Android wouldn't open it."); return; }
+                arrive(x.activityInfo.packageName, 0, next, () -> stuck(said, i, "It didn't open."), mine);
+                return;
+            }
+            case BACK: h.performGlobalAction(Hands.GLOBAL_ACTION_BACK); next.run(); return;
+            case HOME: h.performGlobalAction(Hands.GLOBAL_ACTION_HOME); next.run(); return;
+            case DOWN: case UP: case LEFT: case RIGHT: doing("Scrolling"); h.scroll(Hands.Way.valueOf(c.kind.name()), c.what, c.allTheWay, floor(), ok -> { if (ok) next.run(); else stuck(said, i, "It won't scroll that way."); }); return;
+            case TYPE: doing("Typing"); h.type(c.what, c.field, bad -> { if (mine != job) return; Log.add("Typing: " + (bad.isEmpty() ? "worked" : bad)); if (bad.isEmpty()) next.run(); else stuck(said, i, bad); }); return;
+            case TAP: case HOLD: touch(l, i, said, mine, next); return;
+            case TOOL: tool(c, i > 0 && l.get(i - 1).kind == Command.Kind.OPEN ? l.get(i - 1).what : "", bad -> { if (bad.isEmpty()) { if (i == l.size() - 1 && c.what.equals("play")) { mind.lately(said); rest(); } else next.run(); } else stuck(said, i, bad); }); return;
+            case DEVICE: device(c.what); ui.postDelayed(next, c.what.equals("screenshot") ? 1600 : 0); return;
+            case SEARCH: {
+                doing("Searching");
+                AccessibilityNodeInfo o = h.door("search"), f = h.field("search");
+                if (o != null && (f == null || !f.isFocused())) h.tap(o);
+                ui.postDelayed(() -> { if (mine == job) h.retype(c.what, "search", bad -> { if (mine != job) return; if (!bad.isEmpty()) { stuck(said, i, bad); return; } ui.postDelayed(() -> { if (mine != job) return; h.enter(); next.run(); }, 350); }); }, 500);
+                return;
+            }
+            default: job = 0; act(c);
+        }
+    }
+
+    /** Finds what you named on the screen and taps or holds it. Sending, deleting, paying and calling need a yes. */
+    private void touch(List<Command> l, int i, String said, int mine, Runnable next) {
+        Command c = l.get(i);
+        boolean hold = c.kind == Command.Kind.HOLD;
+        seek(c.what, 0, n -> {
+            Hands h = Hands.on;
+            if (n == null || h == null) { stuck(said, i, "I can't find " + c.what + " on the screen."); return; }
+            String name = Hands.name(n), app = h.app();
+            doing((hold ? "Holding " : "Tapping ") + (name.length() > 40 ? name.substring(0, 40) : name.isEmpty() ? c.what : name));
+            Runnable go = () -> { if (mine != job) return; n.refresh(); boolean ok = h.app().equals(app) && (hold ? h.hold(n) : h.tap(n)); Log.add("Tap: " + (ok ? "worked" : "failed")); if (ok) next.run(); else stuck(said, i, "That tap didn't work."); };
+            if (!hold && !n.isEditable() && (Command.risky(name) || Command.risky(c.what) || Command.careful(app))) ask("Tap " + (name.isEmpty() ? c.what : name) + ". Okay?", go); else go.run();
+        }, mine);
+    }
+
+    /** Waits until an app is really in front. */
+    private void arrive(String pkg, int tries, Runnable then, Runnable failed, int mine) {
+        if (mine != job) return;
+        if (Hands.on != null && Hands.on.app().equals(pkg)) { then.run(); return; }
+        if (tries > 24) failed.run(); else ui.postDelayed(() -> arrive(pkg, tries + 1, then, failed, mine), 200);
+    }
+    private void seek(String what, int tries, java.util.function.Consumer<AccessibilityNodeInfo> found, int mine) {
+        if (mine != job) return;
+        AccessibilityNodeInfo n = Hands.on == null ? null : Hands.on.target(what, false);
+        if (n != null || tries >= 4) found.accept(n); else ui.postDelayed(() -> seek(what, tries + 1, found, mine), 400);
+    }
+
+    /** When the simple way fails, Gemini gets to work it out from there. */
+    private void stuck(String said, int done, String why) {
+        Log.add("Stuck at step " + (done + 1) + ": " + why);
+        if (!Mind.ready(this)) { job = 0; say(why, this::more); return; }
+        String all = "My request was: \"" + said + "\". The first " + done + " steps are done. The next one failed: " + why + " Finish it from what is on the screen now.";
+        if (Mind.box(this).getBoolean("takeover", false)) think(all); else { job = 0; takeOver(all); }
+    }
+
+    /** Lets Gemini see and use the screen. The first time, it says what that means and waits for a yes. */
+    void takeOver(String work) {
+        if (Hands.on == null) { say(BuildConfig.HANDS ? "Turn on Jarvis hands in the app first." : "This version can't use the screen.", this::more); return; }
+        if (!Mind.ready(this)) { say("Add my Gemini key in the app first.", this::more); return; }
+        if (!Mind.box(this).getBoolean("takeover", false)) { ask("For that, I need to send pictures of your screen, and what's written on it, to Gemini. Google may use it to improve its products. Is that okay, from now on?", () -> { Mind.box(this).edit().putBoolean("takeover", true).apply(); Log.add("Takeover is on"); takeOver(work); }); return; }
+        if (work.isEmpty()) say("What should I do, boss?", this::more); else think("Do this on the screen: " + work);
+    }
+
+    /** Shows what it is doing, and keeps an ear open so you can cut in. */
+    private void doing(String what) { life = SystemClock.elapsedRealtime(); if (core != null) core.mode(CoreView.THINK); if (line != null) { line.setMaxLines(2); line.setText(what); sub.setText("Say Jarvis to cut in"); } buttons(); if (queued == 0 && pending == null && afterSpeaking == null) startEar(); }
+
     /** Asks first, then waits for a clear yes. */
-    private void ask(String question, Runnable go) { pending = go; say(question, () -> { if (pending != null) hearWords(); }); }
+    private void ask(String question, Runnable go) { ask(question, go, null); }
+    private void ask(String question, Runnable go, Runnable no) { pending = go; refused = no; say(question, () -> { if (pending != null) hearWords(); }); }
 
     /** The top edge of the pop-up, so a swipe never lands on it. */
     private int floor() { if (panel == null || panel.getHeight() == 0) return Integer.MAX_VALUE; int[] at = new int[2]; panel.getLocationOnScreen(at); return at[1] - 8; }
@@ -368,47 +571,81 @@ public class JarvisService extends Service {
     private boolean quick(Command c) {
         switch (c.kind) {
             case MORE: return Hands.on != null && (looked || c.what.isEmpty());
-            case UNKNOWN: case HELP: return false;
-            case OPEN: { List<String> n = new ArrayList<>(); for (ResolveInfo a : apps()) n.add(a.loadLabel(getPackageManager()).toString()); return !Command.match(c.what, n).isEmpty(); }
+            case UNKNOWN: case HELP: case TAKEOVER: case RELEASE: return false;
+            case OPEN: return app(c.what) != null || Hands.on != null && Hands.on.target(c.what, false) != null;
+            case TAP: case HOLD: return Hands.on != null && Hands.on.target(c.what, false) != null;
+            case SEARCH: return Hands.on != null && Hands.on.door("search") != null;
             case CALL: case VIDEO: {
                 if (Command.THIS.equals(c.what)) return true;
                 if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
                 List<String> n = new ArrayList<>(); for (Calls.Person p : Calls.people(this, c.kind == Command.Kind.VIDEO)) n.add(p.name); return !Command.match(c.what, n).isEmpty();
             }
-            case STOP: return true;
+            case STOP: case TOOL: return true;
+            case DEVICE: return Hands.on != null || c.what.startsWith("volume") || c.what.equals("mute");
             default: return Hands.on != null;
         }
     }
 
     /** After an answer, keep listening for a moment so you can just carry on talking. */
-    private void more() { follow = true; if (sub != null) sub.setText("Your turn"); hearWords(); }
+    private void more() { job = 0; acting = false; follow = true; if (getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL) { rest(); return; } if (sub != null) sub.setText("Your turn"); hearWords(); }
+
+    /** Never leaves you waiting: when nothing at all happens for a while, it says so and listens again. */
+    private void watch(int mine) {
+        ui.postDelayed(() -> {
+            if (mine != job) return;
+            long now = SystemClock.elapsedRealtime();
+            if (pending != null || afterSpeaking != null || queued > 0) life = now;
+            if (now - life > SLOW) { Log.add("Gemini took too long"); endJob(); say("Gemini is too slow right now. Try me again.", this::more); return; }
+            watch(mine);
+        }, 1000);
+    }
+    static final long SLOW = 20000;
 
     private void think(String said) {
         looked = false;
-        int mine = ++turn;
+        endJob();
+        turn++;
+        int mine = job = ++jobs;
+        mind.screen = Hands.on != null && Mind.box(this).getBoolean("takeover", false);
+        mind.couldSee = Hands.on != null && !mind.screen;
+        life = SystemClock.elapsedRealtime();
+        boolean canSee = mind.screen && Hands.on.screen() != null, about = said.matches("(?is).*\\b(this|these|here|screen|see|look|page|picture|photo|video|ini|layar|gambar|lihat|halaman)\\b.*"), question = said.matches("(?is)(what|who|why|how|when|where|which|is|are|do (you|i|we|they)|does|did|should|explain|tell|teach|apa|siapa|kenapa|gimana|bagaimana|kapan|di ?mana|jelaskan)\\b.*");
+        String where = canSee ? "\n(They are in " + appName(Hands.on.app()) + " now.)" : "", screen = canSee && (about || !question) ? "\n" + Hands.on.look() : ""; // saves Gemini from having to ask for it
+        java.util.concurrent.CompletableFuture<String> eyes = new java.util.concurrent.CompletableFuture<>();
+        mind.picture = "";
+        if (screen.isEmpty()) eyes.complete(""); else Hands.on.see(eyes::complete);
         queued = 0; allSaid = false;
         if (core != null) core.mode(CoreView.THINK);
         if (sub != null) sub.setText("Thinking");
+        if (line != null) line.setMaxLines(7);
+        buttons();
+        ui.postDelayed(() -> { if (mine == job && queued == 0 && pending == null && afterSpeaking == null) startEar(); }, 1500);
+        watch(mine);
         StringBuilder text = new StringBuilder(), shown = new StringBuilder();
         long began = System.currentTimeMillis();
         boolean[] spoke = {false};
         new Thread(() -> {
             try {
-                boolean carryOn = mind.think(said, t -> ui.post(() -> {
-                    if (mine != turn) return;
+                String seen = eyes.get(5, TimeUnit.SECONDS);
+                if (mine != job) return;
+                mind.picture = seen;
+                boolean carryOn = mind.think(said + where + screen, t -> ui.post(() -> {
+                    if (mine != job) return;
+                    life = SystemClock.elapsedRealtime();
                     if (!spoke[0]) { spoke[0] = true; Log.add("Thought for " + (System.currentTimeMillis() - began) / 100 / 10.0 + " s"); }
                     text.append(t); shown.append(t);
                     if (line != null) { String s = Mind.tidy(shown.toString()); line.setText(s.length() > 260 ? "\u2026" + s.substring(s.length() - 260) : s); }
                     for (String s; (s = Mind.sentence(text, false)) != null; ) speak(s, mine);
                 }), (name, args) -> onScreen(mine, name, args));
-                ui.post(() -> { if (mine != turn || !carryOn) return; String s = Mind.sentence(text, true); if (s != null && !s.isEmpty()) speak(s, mine); Log.add("Jarvis: " + Mind.tidy(shown.toString())); allSaid = true; saidOne(mine, 0); });
-            } catch (Mind.Problem e) { ui.post(() -> { if (mine == turn) say(e.getMessage(), this::more); });
-            } catch (Exception e) { Log.add("Thinking failed: " + e); ui.post(() -> { if (mine == turn) say("Something went wrong in my head. Say it again?", this::more); }); }
+                ui.post(() -> { if (mine != job || !carryOn) return; String s = Mind.sentence(text, true); if (s != null && !s.isEmpty()) speak(s, mine); Log.add("Jarvis: " + Mind.tidy(shown.toString())); allSaid = true; saidOne(mine, 0); });
+            } catch (Mind.Problem e) { ui.post(() -> { if (mine == job) say(e.getMessage(), this::more); });
+            } catch (Exception e) { Log.add("Thinking failed: " + e); ui.post(() -> { if (mine == job) say("Something went wrong in my head. Say it again?", this::more); }); }
         }, "mind").start();
     }
 
     private void speak(String s, int mine) {
         if (s.isEmpty()) return;
+        deaf();
         queued++;
         if (core != null) core.mode(CoreView.SPEAK);
         if (sub != null) sub.setText("");
@@ -416,23 +653,78 @@ public class JarvisService extends Service {
         if (!voiceReady || voice.speak(s, TextToSpeech.QUEUE_ADD, null, mine + ":s") != TextToSpeech.SUCCESS) ui.postDelayed(() -> saidOne(mine, 1), 1500);
     }
 
-    private void saidOne(int mine, int n) { if (mine != turn) return; queued -= n; if (allSaid && queued <= 0) more(); }
+    private void saidOne(int mine, int n) { if (mine != job) return; queued -= n; if (allSaid && queued <= 0) more(); }
 
     /** Tools run on the main thread, while the mind waits for the result. */
     private String onScreen(int mine, String name, JSONObject args) {
-        if (name.equals("move_screen") && args.optString("action").startsWith("scroll")) {
-            java.util.concurrent.CompletableFuture<Boolean> r = new java.util.concurrent.CompletableFuture<>();
-            ui.post(() -> { if (mine != turn || Hands.on == null) r.complete(false); else Hands.on.scroll(Hands.Way.valueOf(args.optString("action").substring(7).toUpperCase(Locale.ROOT)), args.optString("where"), args.optBoolean("all_the_way"), floor(), r::complete); });
-            try { return r.get(30, TimeUnit.SECONDS) ? "Scrolled." : "Nothing moved. It may be at the end, or Jarvis hands is off."; } catch (Exception e) { return "That failed."; }
+        java.util.concurrent.CompletableFuture<String> r = new java.util.concurrent.CompletableFuture<>();
+        waiting = r;
+        ui.post(() -> { if (mine != job) { r.complete("Stopped"); return; } life = SystemClock.elapsedRealtime(); try { onScreen(mine, name, args, a -> { life = SystemClock.elapsedRealtime(); r.complete(a); }); } catch (RuntimeException e) { Log.add("Tool failed: " + name + " " + e); r.complete("That failed."); } });
+        try { return r.get(120, TimeUnit.SECONDS); } catch (Exception e) { return "That failed."; } finally { waiting = null; }
+    }
+
+    private void onScreen(int mine, String name, JSONObject a, java.util.function.Consumer<String> d) {
+        Hands h = Hands.on;
+        boolean see = mind.screen && h != null;
+        java.util.function.Consumer<String> show = t -> { if (!see) { d.accept(t); return; } h.settle(() -> { if (mine != job) { d.accept("Stopped"); return; } String list = h.look(); h.see(p -> { if (mine == job) mind.picture = p; d.accept(mine != job ? "Stopped" : t + "\n" + list); }); }); };
+        if (name.equals("use_screen")) { job = 0; takeOver(lastSaid); d.accept(""); return; }
+        if (name.equals("move_screen") && h == null) { d.accept("Jarvis hands is off. They can turn it on in the Jarvis app."); return; }
+        if (name.equals("move_screen")) {
+            String w = a.optString("action"); acting = true;
+            if (w.startsWith("scroll")) { doing("Scrolling"); h.scroll(Hands.Way.valueOf(w.substring(7).toUpperCase(Locale.ROOT)), a.optString("where"), a.optBoolean("all_the_way"), floor(), ok -> show.accept(ok ? "Scrolled." : "Nothing moved. It may be at the end.")); return; }
+            show.accept(h.performGlobalAction(w.equals("home") ? Hands.GLOBAL_ACTION_HOME : Hands.GLOBAL_ACTION_BACK) ? "Done." : "Android refused."); return;
         }
-        FutureTask<String> f = new FutureTask<>(() -> mine != turn ? "Stopped" : use(name, args));
-        ui.post(f);
-        try { return f.get(20, TimeUnit.SECONDS); } catch (Exception e) { Log.add("Tool failed: " + name + " " + e); return "That failed."; }
+        if (name.equals("device")) { boolean ok = device(a.optString("action")); ui.postDelayed(() -> d.accept(ok ? "Done." : "Android refused, or Jarvis hands is off."), 1600); return; }
+        if (name.equals("open_app")) { doing("Opening " + a.optString("name")); String t = use(name, a); if (see && t.startsWith("Opened")) ui.postDelayed(() -> show.accept(t), 500); else d.accept(t); return; }
+        if (!name.matches("look|tap|tap_spot|hold|type|press_enter")) { d.accept(use(name, a)); return; }
+        if (!see) { d.accept("Takeover is off."); return; }
+        if (getSystemService(KeyguardManager.class).isKeyguardLocked()) { d.accept("The tablet is locked. They need to unlock it first."); return; }
+        if (h.screen() == null) { d.accept("Not allowed in this app. Stay out of it."); return; }
+        Runnable no = () -> { if (mine == job) d.accept("They said no. Don't try it another way."); };
+        switch (name) {
+            case "look": doing("Looking"); show.accept(""); return;
+            case "tap": {
+                AccessibilityNodeInfo n = h.number(a.optInt("number"));
+                if (n == null) { show.accept("That number is not there any more. Use this newer list."); return; }
+                String t = Hands.name(n), app = h.app(); acting = true; doing("Tapping " + (t.length() > 40 ? t.substring(0, 40) : t));
+                Runnable go = () -> { if (mine != job) return; doing("Working"); if (!h.app().equals(app) || !n.refresh()) { show.accept("The screen changed first, so nothing was tapped."); return; } boolean ok = h.tap(n); Log.add("Tap " + (ok ? "worked" : "failed")); show.accept(ok ? "Tapped." : "That tap did not work."); };
+                if (t.isEmpty() || Command.risky(t) || Command.careful(app)) ask("Tap " + (t.isEmpty() ? "a button with no name" : t.length() > 60 ? t.substring(0, 60) : t) + ". Okay?", go, no); else go.run();
+                return;
+            }
+            case "tap_spot": {
+                android.graphics.Point p = h.spot(a.optInt("x", -1), a.optInt("y", -1));
+                if (p == null) { show.accept("There is no picture to point at. Use the list."); return; }
+                String what = a.optString("what"), t = h.nameAt(p), app = h.app(); boolean hold = a.optBoolean("hold"); acting = true; doing((hold ? "Holding " : "Tapping ") + (what.length() > 40 ? what.substring(0, 40) : what));
+                Runnable go = () -> {
+                    if (mine != job) return; doing("Working");
+                    if (!h.app().equals(app)) { show.accept("The screen changed first, so nothing was tapped."); return; }
+                    LinearLayout w = panel; // step out of the way, so the tap lands on the app and not on the pop-up
+                    boolean under = p.y >= floor() && w != null;
+                    if (under) w.setVisibility(android.view.View.INVISIBLE);
+                    ui.postDelayed(() -> { boolean ok = mine == job && h.poke(p, hold); Log.add("Tap on the picture: " + (ok ? "sent" : "failed")); ui.postDelayed(() -> { if (under) w.setVisibility(android.view.View.VISIBLE); show.accept(ok ? "Tapped. Look at the new picture to see if it worked." : "That tap did not work."); }, hold ? 900 : 300); }, under ? 200 : 0);
+                };
+                if (what.isEmpty() || Command.risky(what) || Command.risky(t) || Command.careful(app)) ask("Tap " + (what.isEmpty() ? "a spot on the screen" : what.length() > 60 ? what.substring(0, 60) : what) + ". Okay?", go, no); else go.run();
+                return;
+            }
+            case "hold": { AccessibilityNodeInfo n = h.number(a.optInt("number")); acting = true; doing("Selecting"); show.accept(n == null ? "That number is not there any more. Use this newer list." : h.hold(n) ? "Held." : "That did not work."); return; }
+            case "type": {
+                acting = true; doing("Typing");
+                if (Command.careful(h.app())) { d.accept("Not allowed to type here."); return; }
+                if (a.optInt("number") > 0) { show.accept(h.put(h.number(a.optInt("number")), a.optString("text"), a.optBoolean("replace")) ? "Typed." : "That box did not take it. Tap it first, or pick another."); return; }
+                h.type(a.optString("text"), "", bad -> show.accept(bad.isEmpty() ? "Typed." : bad)); return;
+            }
+            default: {
+                acting = true;
+                AccessibilityNodeInfo f = h.field("");
+                Runnable go = () -> { if (mine != job) return; doing("Working"); show.accept(h.enter() ? "Pressed." : "That did not work. Tap the search or go button instead."); };
+                String about = f == null ? "" : (Hands.label(f) + " " + f.getHintText() + " " + f.getViewIdResourceName()).toLowerCase(Locale.ROOT);
+                if (about.matches("(?s).*(search|cari|url_bar|location_bar|address).*")) go.run(); else ask("Press enter here. Okay?", go, no);
+            }
+        }
     }
 
     private String use(String name, JSONObject a) {
         Log.add("Doing: " + name);
-        if (name.equals("move_screen")) { if (Hands.on == null) return "Jarvis hands is off. They can turn it on in the Jarvis app."; return Hands.on.performGlobalAction(a.optString("action").equals("home") ? Hands.GLOBAL_ACTION_HOME : Hands.GLOBAL_ACTION_BACK) ? "Done." : "Android refused."; }
         if (name.equals("listen_for")) { boolean id = a.optString("language").equals("indonesian"); Mind.box(this).edit().putString("speak", id ? "id-ID" : "en-US").apply(); return "Now listening for " + (id ? "Indonesian" : "English") + "."; }
         if (name.equals("remember")) return mind.remember(a.optString("fact"));
         if (name.equals("forget")) return mind.forget(a.optString("about"));
@@ -453,7 +745,7 @@ public class JarvisService extends Service {
                 ResolveInfo x = l.get(m.get(0));
                 return start(launch(x)) ? "Opened " + n.get(m.get(0)) + "." : "Android refused.";
             }
-            case "whatsapp_call": turn++; call(Command.clean(a.optString("name")), a.optBoolean("video")); return "";
+            case "whatsapp_call": turn++; job = 0; call(Command.clean(a.optString("name")), a.optBoolean("video")); return "";
             case "whatsapp_message": {
                 if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return "Contacts are not allowed yet. They can turn it on in the Jarvis app.";
                 List<Calls.Person> l = Calls.numbers(this); List<String> n = new ArrayList<>(); for (Calls.Person p : l) n.add(p.name);
@@ -470,6 +762,20 @@ public class JarvisService extends Service {
                 return start(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) ? "The calendar is open with it filled in. They need to press save." : "No calendar app could open it.";
             }
             case "search": { String q = Uri.encode(a.optString("query")), w = a.optString("where"); i = new Intent(Intent.ACTION_VIEW, Uri.parse((w.equals("youtube") ? "https://www.youtube.com/results?search_query=" : w.equals("maps") ? "https://www.google.com/maps/search/?api=1&query=" : "https://www.google.com/search?q=") + q)); break; }
+            case "play": {
+                String q = a.optString("query"), in = a.optString("app").replace("yt music", "youtube music");
+                List<ResolveInfo> l = apps(); List<String> n = new ArrayList<>(); for (ResolveInfo x : l) n.add(x.loadLabel(getPackageManager()).toString());
+                List<Integer> m = Command.match(in.isEmpty() ? "spotify" : in, n);
+                if (m.isEmpty() && !in.isEmpty()) return "I can't find an app called " + in + ".";
+                String pkg = m.isEmpty() ? null : l.get(m.get(0)).activityInfo.packageName;
+                if (pkg != null && !pkg.equals("com.google.android.youtube") && start(new Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).setPackage(pkg).putExtra(android.app.SearchManager.QUERY, q).putExtra(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))) return "Playing.";
+                i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(q))); break;
+            }
+            case "website": { String w = a.optString("address").replaceFirst("(?i)^https?://", ""); if (!w.matches("(?i)[a-z0-9-]+(\\.[a-z0-9-]+)+(/\\S*)?")) return "That isn't a web address."; i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://" + w)); break; }
+            case "settings": {
+                String p = a.optString("page"), w = p.matches("wi-?fi") ? Settings.ACTION_WIFI_SETTINGS : p.equals("bluetooth") ? Settings.ACTION_BLUETOOTH_SETTINGS : p.matches("brightness|display|darkmode") ? Settings.ACTION_DISPLAY_SETTINGS : p.matches("sound|donotdisturb") ? Settings.ACTION_SOUND_SETTINGS : p.equals("battery") ? Intent.ACTION_POWER_USAGE_SUMMARY : p.equals("storage") ? Settings.ACTION_INTERNAL_STORAGE_SETTINGS : p.equals("app") ? Settings.ACTION_APPLICATION_SETTINGS : p.equals("location") ? Settings.ACTION_LOCATION_SOURCE_SETTINGS : p.matches("hotspot|airplanemode") ? Settings.ACTION_WIRELESS_SETTINGS : p.equals("date") ? Settings.ACTION_DATE_SETTINGS : p.equals("accessibility") ? Settings.ACTION_ACCESSIBILITY_SETTINGS : Settings.ACTION_SETTINGS;
+                i = new Intent(w); break;
+            }
             case "open_jarvis": { String p = a.optString("page"); i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://rampakmayesha95.github.io/jarvis/#" + (p.matches("today|projects|internships|ask|spectrum|files|learn") ? p : "today"))); break; }
             default: return "There is no such tool.";
         }
@@ -483,9 +789,11 @@ public class JarvisService extends Service {
 
     private void say(String text, Runnable then) {
         Log.add("Jarvis: " + text);
+        deaf();
         int mine = ++turn;
         afterSpeaking = () -> { if (mine == turn) { afterSpeaking = null; then.run(); } };
-        if (line != null) { line.setText(text); sub.setText(""); core.mode(CoreView.SPEAK); }
+        if (line != null) { line.setMaxLines(7); line.setText(text); sub.setText(""); core.mode(CoreView.SPEAK); }
+        buttons();
         if (voiceReady) Voices.fit(voice, this, text);
         if (!voiceReady || voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, String.valueOf(mine)) != TextToSpeech.SUCCESS) ui.postDelayed(() -> spoken(String.valueOf(mine)), 2500);
         else ui.postDelayed(() -> spoken(String.valueOf(mine)), 60000); // in case the voice never reports back
@@ -497,8 +805,11 @@ public class JarvisService extends Service {
         if (panel == null && Settings.canDrawOverlays(this)) {
             float d = getResources().getDisplayMetrics().density;
             panel = Look.panel(this);
+            panel.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout top = new LinearLayout(this);
+            top.setGravity(Gravity.CENTER_VERTICAL);
             core = new CoreView(this);
-            panel.addView(core, new LinearLayout.LayoutParams((int) (56 * d), (int) (56 * d)));
+            top.addView(core, new LinearLayout.LayoutParams((int) (56 * d), (int) (56 * d)));
             LinearLayout words = new LinearLayout(this);
             words.setOrientation(LinearLayout.VERTICAL);
             words.setPadding((int) (14 * d), 0, (int) (10 * d), 0);
@@ -506,21 +817,43 @@ public class JarvisService extends Service {
             line.setMaxLines(7);
             sub = Look.text(this, 13, Look.SOFT);
             words.addView(line); words.addView(sub);
-            panel.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-            TextView stop = Look.button(this, "Stop", false);
-            stop.setOnClickListener(v -> cancel());
-            panel.addView(stop);
+            top.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+            panel.addView(top, new LinearLayout.LayoutParams(-1, -2));
+            LinearLayout low = new LinearLayout(this);
+            low.setGravity(Gravity.END);
+            low.setPadding(0, (int) (10 * d), 0, 0);
+            left = Look.button(this, "", true); right = Look.button(this, "Stop", false);
+            LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-2, -2); gap.rightMargin = (int) (8 * d);
+            low.addView(left, gap); low.addView(right);
+            panel.addView(low, new LinearLayout.LayoutParams(-1, -2));
+            panel.setOnTouchListener((v, e) -> {
+                // your finger on the screen while it works means you want control back
+                if (e.getAction() == android.view.MotionEvent.ACTION_OUTSIDE && job != 0 && acting && pending == null && Hands.on != null && SystemClock.elapsedRealtime() - Hands.on.lastDrag > 1000) { Log.add("You touched the screen, so it stopped"); turn++; endJob(); voice.stop(); queued = 0; if (line != null) line.setText("It's yours, boss."); more(); }
+                return false;
+            });
             int w = (int) Math.min(520 * d, getResources().getDisplayMetrics().widthPixels - 32 * d);
-            WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
+            WindowManager.LayoutParams p = new WindowManager.LayoutParams(w, -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH, PixelFormat.TRANSLUCENT);
             p.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             p.y = (int) (28 * d);
-            try { getSystemService(WindowManager.class).addView(panel, p); } catch (RuntimeException e) { panel = null; core = null; line = sub = null; Log.add("Could not show the core"); }
+            try { getSystemService(WindowManager.class).addView(panel, p); } catch (RuntimeException e) { panel = null; core = null; line = sub = left = right = null; Log.add("Could not show the core"); }
         }
-        if (line != null) { line.setText(a); sub.setText(b); }
+        if (line != null) { line.setMaxLines(7); line.setText(a); sub.setText(b); }
+        buttons();
+    }
+
+    /** The two buttons follow what is going on: yes or no, cut in, or take over. */
+    private void buttons() {
+        if (left == null) return;
+        boolean asking = pending != null, working = job != 0 || afterSpeaking != null, can = BuildConfig.HANDS && Hands.on != null;
+        left.setText(asking ? "Yes" : working ? "Talk" : "Take over");
+        left.setVisibility(asking || working || can ? android.view.View.VISIBLE : android.view.View.GONE);
+        left.setOnClickListener(v -> { if (asking) answer(true); else if (working) interrupt(); else { turn++; if (speech != null) speech.cancel(); takeOver(""); } });
+        right.setText(asking ? "No" : "Stop");
+        right.setOnClickListener(v -> { if (asking) answer(false); else cancel(); });
     }
 
     private void hide() {
         if (panel != null) try { ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).removeView(panel); } catch (RuntimeException ignored) { }
-        panel = null; core = null; line = sub = null;
+        panel = null; core = null; line = sub = left = right = null;
     }
 }

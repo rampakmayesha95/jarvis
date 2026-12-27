@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
         if (BuildConfig.HANDS) row("Jarvis hands", "To see the screen and tap", Hands.on != null, this::hands);
 
         mind();
+        takeover();
         sound();
         head("Try it");
         boolean on = JarvisService.on != null;
@@ -135,6 +136,21 @@ public class MainActivity extends Activity {
         android.speech.tts.Voice v = next ? Voices.next(voice, this, id) : Voices.use(voice, this, id);
         now.setText(v == null ? "I can only find the tablet's normal voice. Install Speech Services by Google from the Play Store for more." : "Now playing " + v.getName() + (next ? ". It is saved." : ""));
         voice.speak(id ? "Selamat malam, bos. Jarvis di sini, siap membantu." : "Good evening, boss. Jarvis here, ready when you are.", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "sample");
+    }
+
+    private void takeover() {
+        if (!BuildConfig.HANDS) return;
+        head("Takeover");
+        android.content.SharedPreferences box = Mind.box(this);
+        boolean on = box.getBoolean("takeover", false);
+        LinearLayout p = Look.panel(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.addView(set(Look.text(this, 15, Look.INK), on ? "Jarvis may use your screen" : "Let Jarvis use your screen"));
+        p.addView(set(Look.text(this, 13, Look.SOFT), "Say \u201cJarvis, take over\u201d and the job. It then sees your screen: pictures of it, and the words on it, go to Gemini when you ask for something, and Google may use it to improve its products, so don't use it with private things open. It asks before it sends, deletes, pays or calls, and stays out of banking and password apps. Touch the screen to take back control."));
+        LinearLayout a = new LinearLayout(this); a.setPadding(0, Look.dp(this, 12), 0, 0);
+        add(a, on ? "Turn off Takeover" : "Turn on Takeover", false, () -> { box.edit().putBoolean("takeover", !on).apply(); draw(); });
+        p.addView(a);
+        page.addView(p);
     }
 
     private void mind() {

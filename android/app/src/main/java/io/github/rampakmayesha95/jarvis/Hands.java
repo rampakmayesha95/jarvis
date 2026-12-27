@@ -68,6 +68,55 @@ public class Hands extends AccessibilityService {
 
     String textOf(String id) { AccessibilityNodeInfo r = screen(); if (r == null) return ""; List<AccessibilityNodeInfo> l = r.findAccessibilityNodeInfosByViewId(id); return l.isEmpty() ? "" : label(l.get(0)); }
 
+    /** The thing on the screen that you most likely mean by these words. Sure means it only answers when there is little doubt. */
+    AccessibilityNodeInfo target(String words, boolean sure) {
+        AccessibilityNodeInfo n = aim(Command.plain(words), sure);
+        if (n != null) return n;
+        String less = Command.plain(words).replaceFirst(" (chat|tab|page|group|button|icon|file|folder|channel|menu|section|box|bar|field|one)$", "").replaceFirst(" s$", "").replaceFirst("^(the|my|to|on|a|chat with|chat) ", "");
+        return less.isEmpty() ? null : aim(less, sure);
+    }
+    private AccessibilityNodeInfo aim(String w, boolean sure) {
+        AccessibilityNodeInfo best = null; int top = sure ? 64 : 29;
+        if (w.length() < 2) return null;
+        for (AccessibilityNodeInfo n : all()) {
+            if (n.isPassword()) continue;
+            boolean press = n.isEditable();
+            for (AccessibilityNodeInfo x = n; x != null && !press; x = x.getParent()) press = x.isClickable();
+            if (sure && !press) continue;
+            int v = 0;
+            for (CharSequence c : new CharSequence[]{n.getText(), n.getContentDescription(), n.getHintText()}) if (c != null) v = Math.max(v, fit(w, Command.plain(c.toString())));
+            String id = n.getViewIdResourceName();
+            if (v == 0 && id != null && id.contains("/")) v = Math.min(38, fit(w, Command.plain(id.substring(id.indexOf('/') + 1).replace('_', ' '))));
+            if (v == 0) continue;
+            if (!press) v -= 25;
+            if (v > top) { top = v; best = n; }
+        }
+        return best;
+    }
+    private static int fit(String w, String t) {
+        if (t.isEmpty()) return 0;
+        if (t.equals(w) || t.replace(" ", "").equals(w.replace(" ", ""))) return 100;
+        int extra = Math.min(30, (t.length() - w.length()) / 5), v = 0;
+        if (t.startsWith(w + " ")) v = 88; else if ((" " + t + " ").contains(" " + w + " ")) v = 74;
+        else {
+            boolean start = true, close = true;
+            for (String a : w.split(" ")) { boolean s = false, c = false; for (String b : t.split(" ")) { s |= a.length() >= 3 && b.startsWith(a) || a.equals(b); c |= Command.near(a, b); } start &= s; close &= s || c; }
+            v = start ? 66 : close ? 52 : 0;
+        }
+        return v == 0 ? 0 : Math.max(1, v - extra);
+    }
+
+    /** Presses and holds, the way you select a file or a message. */
+    boolean hold(AccessibilityNodeInfo n) {
+        if (n == null) return false;
+        for (AccessibilityNodeInfo x = n; x != null; x = x.getParent()) if (x.isLongClickable() && x.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK)) return true;
+        Rect r = box(n);
+        if (r.isEmpty() || r.left < 0 || r.top < 0) return false;
+        Path p = new Path(); p.moveTo(r.exactCenterX(), r.exactCenterY());
+        lastDrag = android.os.SystemClock.elapsedRealtime();
+        return dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, 700)).build(), null, null);
+    }
+
     boolean tap(AccessibilityNodeInfo n) {
         if (n == null) return false;
         for (AccessibilityNodeInfo x = n; x != null; x = x.getParent()) if (x.isClickable() && x.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true;
@@ -75,6 +124,7 @@ public class Hands extends AccessibilityService {
         n.getBoundsInScreen(r);
         if (r.isEmpty() || r.left < 0 || r.top < 0) return false;
         Path p = new Path();
+        lastDrag = android.os.SystemClock.elapsedRealtime();
         p.moveTo(r.exactCenterX(), r.exactCenterY());
         return dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null);
     }
@@ -183,5 +233,178 @@ public class Hands extends AccessibilityService {
         return drag(p);
     }
 
-    boolean drag(Path p) { return dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 350)).build(), null, null); }
+    boolean drag(Path p) { lastDrag = android.os.SystemClock.elapsedRealtime(); return dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 350)).build(), null, null); }
+
+    /* ---------- typing ---------- */
+
+    private static final java.util.regex.Pattern DOOR = java.util.regex.Pattern.compile("(?i)\\b(type|message|write|search|ask|comment|reply|note|cari|telusuri|ketik|pesan|tulis|komentar|balas)\\b");
+    long lastDrag; // when Jarvis itself last touched the screen
+
+    private static boolean canType(AccessibilityNodeInfo n) { return n.isEditable() && n.isEnabled() && !n.isPassword(); }
+
+    /** The best place to type: the box you named, then the one with the cursor, then the message box at the bottom or the biggest one. */
+    AccessibilityNodeInfo field(String where) {
+        AccessibilityNodeInfo best = null, r = screen();
+        if (r == null) return null;
+        double top = -1; Rect whole = box(r);
+        for (AccessibilityNodeInfo n : all()) {
+            if (!canType(n)) continue;
+            Rect b = box(n);
+            double v = 1 + (double) b.width() / Math.max(1, whole.width()) + .5 * (b.exactCenterY() - whole.top) / Math.max(1, whole.height()) + (n.isFocused() ? 5 : 0);
+            if (!where.isEmpty() && named(n, where)) v += 10;
+            if (v > top) { top = v; best = n; }
+        }
+        return best;
+    }
+    private static boolean named(AccessibilityNodeInfo n, String where) {
+        String all = Command.plain(label(n) + " " + n.getHintText() + " " + n.getContentDescription() + " " + n.getViewIdResourceName());
+        for (String w : Command.plain(where).split(" ")) if (w.length() > 2 && !w.matches("box|field|bar|the|kolom") && all.contains(w)) return true;
+        return false;
+    }
+
+    /** Something that opens a place to type when none is showing yet, such as a search icon. */
+    AccessibilityNodeInfo door(String where) {
+        AccessibilityNodeInfo best = null; int size = 999;
+        for (AccessibilityNodeInfo n : all()) {
+            String t = label(n);
+            if (t.isEmpty() || t.length() > 40 || Command.risky(t) || !(where.isEmpty() ? DOOR.matcher(t).find() : named(n, where))) continue;
+            boolean can = false; for (AccessibilityNodeInfo x = n; x != null && !can; x = x.getParent()) can = x.isClickable();
+            if (can && t.length() < size) { size = t.length(); best = n; }
+        }
+        return best;
+    }
+
+    /** Types without sending. The answer is empty when it worked, or says what went wrong. */
+    void type(String text, String where, java.util.function.Consumer<String> d) { type(text, where, false, 0, d); }
+    void retype(String text, String where, java.util.function.Consumer<String> d) { type(text, where, true, 0, d); }
+    private void type(String text, String where, boolean fresh, int tries, java.util.function.Consumer<String> d) {
+        AccessibilityNodeInfo n = field(where);
+        if (n != null) { d.accept(put(n, text, fresh) ? "" : "That box didn't let me type."); return; }
+        if (tries >= 4) { d.accept("I can't find a place to type here."); return; }
+        if (tries > 0 && write(text)) { d.accept(""); return; }
+        if (tries == 1) { AccessibilityNodeInfo o = door(where); if (o != null) tap(o); }
+        ui.postDelayed(() -> type(text, where, fresh, tries + 1, d), 450);
+    }
+
+    boolean put(AccessibilityNodeInfo n, String text, boolean replace) {
+        if (n == null || !canType(n)) return false;
+        String old = n.getText() == null || n.isShowingHintText() || replace ? "" : n.getText().toString();
+        n.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        android.os.Bundle b = new android.os.Bundle();
+        b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, old.isEmpty() || Character.isWhitespace(old.charAt(old.length() - 1)) ? old + text : old + " " + text);
+        return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b) || write(text);
+    }
+
+    /** Types at the cursor like a keyboard does, for apps that draw their own page, such as Google Docs. Android 13 and newer. */
+    boolean write(String text) {
+        if (android.os.Build.VERSION.SDK_INT < 33 || getInputMethod() == null) return false;
+        android.accessibilityservice.InputMethod.AccessibilityInputConnection c = getInputMethod().getCurrentInputConnection();
+        android.view.inputmethod.EditorInfo e = getInputMethod().getCurrentInputEditorInfo();
+        if (c == null || e == null || screen() == null || (e.inputType & 0xfff) == 0x81 || (e.inputType & 0xfff) == 0x91 || (e.inputType & 0xfff) == 0xe1 || (e.inputType & 0xfff) == 0x12) return false; // never into a password
+        c.commitText(text, 1, null);
+        return true;
+    }
+
+    /** Presses the keyboard's go or search button. */
+    boolean enter() { AccessibilityNodeInfo n = field(""); return n != null && android.os.Build.VERSION.SDK_INT >= 30 && n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId()); }
+
+    /* ---------- for Takeover ---------- */
+
+    private List<AccessibilityNodeInfo> seen = new ArrayList<>();
+    private String seenApp = "";
+
+    /** The screen as a short numbered list. Passwords are never in it. */
+    String look() {
+        AccessibilityNodeInfo r = screen();
+        seen = new ArrayList<>(); seenApp = app();
+        if (r == null) return "SCREEN: not allowed in this app. Stay out of it and say so.";
+        StringBuilder b = new StringBuilder("SCREEN of " + seenApp + "\n");
+        java.util.HashSet<String> had = new java.util.HashSet<>();
+        for (AccessibilityNodeInfo n : all()) {
+            boolean type = n.isEditable(), press = n.isClickable() || n.isCheckable();
+            String t = n.isPassword() ? "(password, leave alone)" : label(n);
+            if (press && t.isEmpty()) t = inside(n);
+            if (t.isEmpty() && !type) continue;
+            if (!type && !press) for (AccessibilityNodeInfo x = n.getParent(); x != null && !press; x = x.getParent()) if (x.isClickable()) press = true;
+            t = t.replaceAll("\\s+", " "); if (t.length() > 160) t = t.substring(0, 160) + "\u2026";
+            if (!had.add(t + type + box(n).toShortString())) continue;
+            if (!type && press && had.contains("press " + t)) continue;
+            if (press) had.add("press " + t);
+            seen.add(n);
+            b.append(seen.size()).append(type ? " [type here" + (n.isFocused() ? ", cursor" : "") + "] " : press ? " [tap] " : " ").append(t.isEmpty() ? String.valueOf(n.getHintText()) : t);
+            if (n.isCheckable()) b.append(n.isChecked() ? " (on)" : " (off)");
+            b.append('\n');
+            if (seen.size() >= 110 || b.length() > 9000) { b.append("(more below, scroll to see it)\n"); break; }
+        }
+        return b.toString();
+    }
+    private static String inside(AccessibilityNodeInfo n) { List<AccessibilityNodeInfo> l = new ArrayList<>(); walk(n, l, 0); StringBuilder b = new StringBuilder(); for (AccessibilityNodeInfo x : l) { String t = label(x); if (!t.isEmpty() && b.length() < 120) b.append(b.length() == 0 ? "" : ", ").append(t); } return b.toString(); }
+
+    /** The thing with that number, if the same app is still in front and it is still there. */
+    AccessibilityNodeInfo number(int i) { if (i < 1 || i > seen.size() || !app().equals(seenApp)) return null; AccessibilityNodeInfo n = seen.get(i - 1); return n.refresh() ? n : null; }
+    static String name(AccessibilityNodeInfo n) { String t = label(n); return t.isEmpty() ? inside(n) : t; }
+
+    /** Waits until the screen stops changing, so the next step sees the finished page. */
+    void settle(Runnable then) { settle("", 0, then); }
+    private void settle(String before, int tries, Runnable then) {
+        ui.postDelayed(() -> { String now = shape(); if (tries >= 7 || tries > 0 && now.equals(before)) then.run(); else settle(now, tries + 1, then); }, 220);
+    }
+    private String shape() { List<AccessibilityNodeInfo> l = all(); StringBuilder b = new StringBuilder(app()).append(l.size()); for (int i = 0; i < l.size() && i < 60; i++) b.append(box(l.get(i)).toShortString()); return b.toString(); }
+
+    /* ---------- real eyes: a picture of the screen ---------- */
+
+    private Rect pictured = new Rect(); // the part of the screen in the last picture
+
+    /** Takes a picture of the app in front and gives it as JPEG text, or nothing when Android or privacy says no. */
+    void see(java.util.function.Consumer<String> d) {
+        AccessibilityNodeInfo r = screen();
+        if (r == null || android.os.Build.VERSION.SDK_INT < 30) { d.accept(""); return; }
+        for (AccessibilityNodeInfo n : all()) if (n.isPassword()) { Log.add("No picture: there is a password box here"); d.accept(""); return; }
+        Rect whole = box(r);
+        boolean[] done = {false};
+        java.util.function.Consumer<String> once = t -> ui.post(() -> { if (!done[0]) { done[0] = true; d.accept(t); } });
+        ui.postDelayed(() -> { if (!done[0]) { done[0] = true; Log.add("No picture: too slow"); d.accept(""); } }, 2000);
+        shoot(r, 0, whole, once);
+    }
+    private void shoot(AccessibilityNodeInfo r, int tries, Rect whole, java.util.function.Consumer<String> d) {
+        boolean window = android.os.Build.VERSION.SDK_INT >= 34; // newer Android can leave the pop-up out of the picture
+        TakeScreenshotCallback c = new TakeScreenshotCallback() {
+            @Override public void onSuccess(ScreenshotResult x) {
+                try (android.hardware.HardwareBuffer b = x.getHardwareBuffer()) {
+                    android.graphics.Bitmap hard = android.graphics.Bitmap.wrapHardwareBuffer(b, x.getColorSpace()), soft = hard.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+                    pictured = window ? new Rect(whole) : new Rect(0, 0, soft.getWidth(), soft.getHeight());
+                    d.accept(jpeg(soft));
+                } catch (RuntimeException e) { Log.add("No picture: " + e.getClass().getSimpleName()); d.accept(""); }
+            }
+            @Override public void onFailure(int why) {
+                if (why == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && tries < 2) { ui.postDelayed(() -> shoot(r, tries + 1, whole, d), 450); return; }
+                Log.add("No picture: Android said " + why); d.accept("");
+            }
+        };
+        java.util.concurrent.Executor quiet = w -> new Thread(w, "eyes").start();
+        try { if (window) takeScreenshotOfWindow(r.getWindowId(), quiet, c); else takeScreenshot(android.view.Display.DEFAULT_DISPLAY, quiet, c); } catch (RuntimeException e) { Log.add("No picture: " + e.getClass().getSimpleName()); d.accept(""); }
+    }
+    /** Small enough to send quickly, big enough to read. */
+    static String jpeg(android.graphics.Bitmap b) {
+        float k = Math.min(1, 1280f / Math.max(b.getWidth(), b.getHeight()));
+        android.graphics.Bitmap s = k < 1 ? android.graphics.Bitmap.createScaledBitmap(b, Math.round(b.getWidth() * k), Math.round(b.getHeight() * k), true) : b;
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        s.compress(android.graphics.Bitmap.CompressFormat.JPEG, 70, o);
+        return android.util.Base64.encodeToString(o.toByteArray(), android.util.Base64.NO_WRAP);
+    }
+
+    /** Turns a spot in the picture, 0 to 1000 each way, into a place on the screen. */
+    android.graphics.Point spot(int x, int y) { return pictured.isEmpty() || x < 0 || y < 0 || x > 1000 || y > 1000 ? null : new android.graphics.Point(pictured.left + Math.min(pictured.width() - 1, x * pictured.width() / 1000), pictured.top + Math.min(pictured.height() - 1, y * pictured.height() / 1000)); }
+
+    /** What Android calls the thing at that place, if it has a name. */
+    String nameAt(android.graphics.Point p) {
+        AccessibilityNodeInfo best = null; long size = Long.MAX_VALUE;
+        for (AccessibilityNodeInfo n : all()) { Rect b = box(n); long a = (long) b.width() * b.height(); if (b.contains(p.x, p.y) && a <= size && (n.isClickable() || !label(n).isEmpty())) { size = a; best = n; } }
+        return best == null ? "" : name(best);
+    }
+    boolean poke(android.graphics.Point p, boolean hold) {
+        Path w = new Path(); w.moveTo(p.x, p.y);
+        lastDrag = android.os.SystemClock.elapsedRealtime();
+        return dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(w, 0, hold ? 700 : 60)).build(), null, null);
+    }
 }

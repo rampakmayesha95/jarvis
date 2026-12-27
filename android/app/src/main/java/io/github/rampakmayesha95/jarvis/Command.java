@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 
 /** Turns what you said into one simple action. This test version uses fixed phrases and no AI. */
 final class Command {
-    enum Kind { CALL, VIDEO, OPEN, TAP, READ, MORE, BACK, HOME, DOWN, UP, LEFT, RIGHT, STOP, HELP, UNKNOWN }
+    enum Kind { CALL, VIDEO, OPEN, TAP, READ, MORE, BACK, HOME, DOWN, UP, LEFT, RIGHT, TYPE, SEARCH, HOLD, DEVICE, TOOL, TAKEOVER, RELEASE, STOP, HELP, UNKNOWN }
     static final String THIS = "\u0000this";
     private static final Pattern CALL = Pattern.compile("^(?:open whats ?app and )?(video call|voice call|call|ring|phone|telepon|telpon|telfon|hubungi)\\s+(.+?)(?:\\s+(?:on|in|using|with|through|via|di|lewat|pakai|pake) (?:whats ?app|wa))?$");
     private static final Pattern OPEN = Pattern.compile("^(?:open|launch|start|go to|buka)\\s+(?:the |my )?(.+?)(?: app)?$"), TAP = Pattern.compile("^(?:tap|press|click|touch|pencet|tekan|klik)(?: on)?\\s+(?:the )?(.+?)(?: button)?$");
@@ -23,7 +23,7 @@ final class Command {
 
     static String clean(String s) {
         return s.toLowerCase(Locale.ENGLISH).replaceAll("[.,!?]", " ").replaceAll("\\s+", " ").trim()
-            .replaceFirst("^(?:hey |hi |ok |okay )?jarvis ", "").replaceFirst("^(?:please |can you |could you |would you |now )+", "").replaceFirst(" (?:please|for me|now)$", "").trim();
+            .replaceFirst("^(?:(?:hey |hi |hello |ok |okay |yo )?(?:jarvis|service|travis) )+(?=\\S)", "").replaceFirst("^(?:please |can you |could you |would you |now )+", "").replaceFirst(" (?:please|for me|now)$", "").trim();
     }
 
     static Command parse(String said) {
@@ -32,6 +32,17 @@ final class Command {
         if (s.matches("(ok |okay )?W( it| that| for| for now)?( W)?( jarvis)?".replace("W", "(stop|cancel|never ?mind|nothing|no thanks|go away|that'?s all|that is all|that'?s it|i'?m done|bye|goodbye|thanks|thank you|makasih|terima ?kasih|sudah|udah|cukup|berhenti|batal|(ng)?gak? jadi|tidak jadi)"))) return new Command(Kind.STOP, "");
         if (s.matches("(go )?back|kembali")) return new Command(Kind.BACK, "");
         if (s.matches("(go )?(to )?(the )?home( screen)?")) return new Command(Kind.HOME, "");
+        if ((m = TAKE.matcher(s)).matches()) return new Command(Kind.TAKEOVER, m.group(1) == null ? "" : m.group(1).trim());
+        if (s.matches("(turn|switch) off take ?over|take ?over off|matikan take ?over")) return new Command(Kind.RELEASE, "");
+        if (s.matches("hands? off|i('ll| will)? (take|got|have) it( from here)?|let go|lepas(kan)?")) return new Command(Kind.STOP, "");
+        if (s.matches("(send|kirim)( it| that| this| the message)?")) return new Command(Kind.TAP, "send");
+        Command job = tool(s, said);
+        if (job != null) return job;
+        for (String[] d : DEVICE) if (s.matches(d[1])) return new Command(Kind.DEVICE, d[0]);
+        if ((m = LOOK.matcher(s)).matches() && !s.matches(".*\\b(on|in|di) (youtube|google|maps|the web|the internet)$|.*\\b(youtube|google|maps|the web)\\b.* for .*")) return new Command(Kind.SEARCH, m.group(1).trim());
+        if ((m = HOLD.matcher(s)).matches()) return new Command(Kind.HOLD, m.group(1).trim());
+        Command text = typing(said);
+        if (text != null) return text;
         Command go = scroll(s);
         if (go != null) return go;
         if (s.matches("(what('s| is| do you see)|read|look at)( on)? ?(my|the|this)? ?screen|what do you see|what is this|what's this|(ada )?apa( yang ada)? di layar( ?ku| saya| aku| ini)?|baca layar( ?ku| saya| ini)?")) return new Command(Kind.READ, "");
@@ -46,6 +57,109 @@ final class Command {
         if ((m = TAP.matcher(s)).matches()) return new Command(Kind.TAP, m.group(1).trim());
         if ((m = OPEN.matcher(s)).matches()) return new Command(Kind.OPEN, m.group(1).trim());
         return new Command(Kind.UNKNOWN, s);
+    }
+
+    private static final Pattern LOOK = Pattern.compile("^(?:search(?: for)?|look for|find|cari(?:kan)?)\\s+(.+)$"), HOLD = Pattern.compile("^(?:hold(?: down)?|long press|select|tahan|pilih)(?: on)?\\s+(?:the )?(.+)$");
+    /* ---------- jobs that are clear enough to do without Gemini, using the same tools it has ---------- */
+
+    org.json.JSONObject with = new org.json.JSONObject();
+    private static Command tool(String name, Object... pairs) { Command c = new Command(Kind.TOOL, name); try { for (int i = 0; i < pairs.length; i += 2) c.with.put((String) pairs[i], pairs[i + 1]); } catch (org.json.JSONException e) { return null; } return c; }
+
+    private static final String NUMBER = "(\\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty five|forty|sixty|half an|satu|dua|tiga|lima|sepuluh)", UNIT = "(second|minute|hour|detik|menit|jam)s?";
+    private static final Pattern TIMER = Pattern.compile("^(?:(?:set|start|make|pasang|buat) )?(?:me )?(?:an? )?(?:(?:timer|countdown)(?: (?:for|of|untuk|selama))? " + NUMBER + " ?" + UNIT + "|" + NUMBER + " ?" + UNIT + " (?:timer|countdown))$"),
+        ALARM = Pattern.compile("^(?:(?:set|make|pasang|buat) )?(?:me )?(?:an? |the )?(?:alarm(?: (?:for|at|to|jam))?|wake me up at|bangunkan (?:aku|saya) jam) (\\d{1,2})(?:[: ]?(\\d{2}))?(?: ?(a ?m|p ?m|in the morning|in the evening|at night|pagi|malam|sore))?$"),
+        ON = Pattern.compile("^(?:search(?: for)?|look up|find|look for|show me|cari(?:kan)?) (.+) (?:on|in|di) (youtube|google|(?:google )?maps|the web|the internet)$"), FOR = Pattern.compile("^(?:search |look on |cari di )?(youtube|google|maps) (?:for |untuk )?(.+)$"), WAY = Pattern.compile("^(?:navigate|directions?|take me|show me the way|how do i get|arah) (?:to|ke) (.+)$"),
+        PLAY = Pattern.compile("^(?:play|put on|putar(?:kan)?|mainkan|setel) (.+?)(?: (?:on|in|with|di|pakai) (spotify|youtube music|youtube|yt music|[\\w ]*music))?$"), SITE = Pattern.compile("^(?:.*\\bjarvis[, ]+)?(?:please )?(?:open|go to|visit|buka) (?:the )?(?:website )?((?:[a-z0-9-]+(?:\\.| dot ))+(?:com|org|net|edu|gov|my|id|io|dev|ai|app|co|so|me|tv|uk|sg|info|xyz)(?:\\.[a-z]{2})?(?:/\\S*)?)$"),
+        PAGE = Pattern.compile("^(?:open |show |go to |turn (?:on|off) |change |connect (?:to )?|buka |nyalakan |matikan )(?:the |my )?(wi ?-?fi|bluetooth|brightness|display|sounds?|battery|storage|apps?|location|hotspot|airplane mode|do not disturb|dark mode|date|accessibility)(?: settings?)?$");
+
+    private static Command tool(String s, String said) {
+        Matcher m;
+        if (s.matches("(play|pause|resume|continue)( (the )?(music|song|video|it))?|(stop|jeda)(kan)? (the )?(music|song|video|musik|lagu)( nya)?|lanjut(kan)?")) return tool("music", "action", s.startsWith("play") || s.startsWith("resume") || s.startsWith("continue") || s.startsWith("lanjut") ? "play" : "pause");
+        if (s.matches("(play )?(the )?(next|skip)( (the |this )?(song|track|video|one|lagu))?|skip (this|it)|lagu (berikutnya|selanjutnya)")) return tool("music", "action", "next");
+        if (s.matches("(play )?(the )?(previous|last)( (song|track|video))|lagu sebelumnya")) return tool("music", "action", "previous");
+        if ((m = TIMER.matcher(s)).matches()) { int n = number(m.group(1) != null ? m.group(1) : m.group(3)); String u = m.group(2) != null ? m.group(2) : m.group(4); int per = u.matches("second|detik") ? 1 : u.matches("minute|menit") ? 60 : 3600; return n == 0 ? null : n < 0 ? tool("set_timer", "seconds", per / 2) : tool("set_timer", "seconds", n * per); }
+        if ((m = ALARM.matcher(s)).matches()) {
+            int h = Integer.parseInt(m.group(1)), min = m.group(2) == null ? 0 : Integer.parseInt(m.group(2)); String x = m.group(3) == null ? "" : m.group(3).replace(" ", "");
+            boolean late = x.matches("pm|intheevening|atnight|malam|sore"), early = x.matches("am|inthemorning|pagi");
+            if (h > 23 || min > 59 || !late && !early && h < 13 && m.group(2) == null && h != 0) return h > 23 || min > 59 ? null : tool("set_alarm", "hour", h, "minute", min);
+            return tool("set_alarm", "hour", late && h < 12 ? h + 12 : early && h == 12 ? 0 : h, "minute", min);
+        }
+        if ((m = ON.matcher(s)).matches()) return tool("search", "query", m.group(1), "where", where(m.group(2)));
+        if ((m = FOR.matcher(s)).matches()) return m.group(2).matches("(music|maps?|kids|drive|docs|sheets|photos|chrome|play.*|calendar|settings|app|home|search)") ? null : tool("search", "query", m.group(2), "where", where(m.group(1)));
+        if ((m = WAY.matcher(s)).matches()) return tool("search", "query", m.group(1), "where", "maps");
+        if ((m = PLAY.matcher(s)).matches()) return m.group(1).matches("(this|that|it|something|some|me|with|yang)( .*)?|(the |my |a )?(first|second|third|last|next|top|new|latest|game) .*|.*\\b(video|game|episode)|(the |that |this )?(one|video|clip|episode|movie)s? .*") ? null : tool("play", "query", m.group(1), "app", m.group(2) == null ? "" : m.group(2));
+        if ((m = SITE.matcher(said.toLowerCase(Locale.ENGLISH).trim().replaceAll("[.!?]+$", ""))).matches()) return tool("website", "address", m.group(1).replace(" dot ", ".").replace(" ", ""));
+        if ((m = PAGE.matcher(s)).matches()) return tool("settings", "page", m.group(1).replaceAll("[ -]", "").replaceAll("^(sound|app)s$", "$1"));
+        return null;
+    }
+    private static String where(String w) { return w.contains("maps") ? "maps" : w.contains("youtube") ? "youtube" : "web"; }
+    private static int number(String n) {
+        if (n.matches("\\d+")) return n.length() > 5 ? 0 : Integer.parseInt(n);
+        String[] w = {"half an", "", "a", "an", "one", "satu", "two", "dua", "three", "tiga", "four", "five", "lima", "six", "seven", "eight", "nine", "ten", "sepuluh", "fifteen", "twenty", "thirty", "forty", "forty five", "sixty"}; int[] v = {-1, 0, 1, 1, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 7, 8, 9, 10, 10, 15, 20, 30, 40, 45, 60};
+        for (int i = 0; i < w.length; i++) if (w[i].equals(n)) return v[i];
+        return 0;
+    }
+
+    /** Things the tablet itself does. */
+    private static final String[][] DEVICE = {
+        {"screenshot", "((take|get|grab|make|do) )?(a |me a )?(screen ?shot|screen ?capture)( (this|it|the screen|my screen|of (this|it|the screen|my screen)))?|(capture|screenshot) (this|the screen|my screen)|(ambil |tangkap )?(screenshot|layar|tangkapan layar)|ss"},
+        {"recent_apps", "(show |open )?(the |my )?recent( apps?)?|(show |open )?(my )?open apps"},
+        {"notifications", "(show |open |pull down |check )?(the |my )?(notifications?|notification (bar|panel|shade))|notifikasi"},
+        {"quick_settings", "(show |open |pull down )?(the |my )?quick (settings|panel)"},
+        {"lock_screen", "lock( (the |my )?(screen|tablet))?|kunci layar"},
+        {"volume_up", "turn (the )?volume up|turn up the volume|turn it up|volume up|louder|kerasin|besarkan suara"},
+        {"volume_down", "turn (the )?volume down|turn down the volume|turn it down|volume down|quieter|kecilkan suara|pelanin"},
+        {"mute", "mute( (it|the tablet|the sound|the volume))?|volume off"}};
+    /** Only its name, once or more, with nothing asked yet. */
+    static boolean onlyName(String said) { return plain(said).matches("((hey|hi|hello|ok|okay|yo|um|uh) )*(jarvis|jarvis s)( (hey|hi|jarvis|um|uh))*|um+|uh+|hmm+|er+"); }
+    /** Whether you seem to be in the middle of a sentence. */
+    static boolean unfinished(String said) { return plain(said).matches("(.* )?(and|then|to|the|a|an|my|on|in|at|for|with|of|or|but|so|because|if|that|like|um+|uh+|hmm+|from|about|is|are|can you|could you|i want|i need|please|open|play|search|type|send|call|dan|terus|lalu|yang|di|ke|untuk|dengan|atau|tapi|karena|kalau|eh|anu|apa ya|tolong)"); }
+    /** Whether a name is what you said, and not just something like it. */
+    static boolean same(String a, String b) { return score(plain(a), plain(b)) >= 4; }
+    /** Whether this can wait for more words: "type" and "search for" may still be going on. */
+    boolean open() { return kind == Kind.TYPE || kind == Kind.SEARCH || kind == Kind.TOOL && !what.equals("music") || kind == Kind.UNKNOWN || kind == Kind.HELP || kind == Kind.TAKEOVER || kind == Kind.CALL || kind == Kind.VIDEO; }
+    /** How a word sounds, roughly, so light and lite are the same. */
+    private static String sound(String w) { return w.replace("ght", "t").replace("ph", "f").replace("ck", "k").replaceAll("(.)\\1", "$1").replaceAll("(?<=..)e$", ""); }
+    static boolean near(String a, String b) { return a.length() >= 3 && b.length() >= 3 && sound(a).equals(sound(b)) || a.length() >= 4 && b.length() >= 4 && far(a, b) <= (a.length() >= 7 ? 2 : 1); }
+
+    private static final Pattern TAKE = Pattern.compile("^(?:take ?over|hands on|ambil alih)(?: (?:and |to |then |dan )?(.+))?$");
+    private static final Pattern TYPE = Pattern.compile("(?i)^\\s*(?:(?:hey |ok |okay )?jarvis[, ]+)?(?:(?:please|can you|could you|now) )*(?:type|ketik(?:kan)?)(?: in| out)?[:,]?\\s+(.+?)[.]?\\s*$");
+    private static final Pattern INTO = Pattern.compile("(?i)^(.+?) (?:in|into|on|di) (?:the |my )?((?:\\w+ ){0,2}(?:box|field|bar|search|chat|comments?|kolom \\w+))$");
+    private static final Pattern JOIN = Pattern.compile("(?i)\\s*(?:,\\s*(?:and then|then|and|lalu|terus|dan)?|\\b(?:and then|then|and|after that|lalu|terus|kemudian|habis itu|dan)\\b)\\s*");
+    String field = ""; // for typing: which box, when you said so
+
+    /** Keeps your exact words and capitals. A request to compose something, such as "type a message to my lecturer", needs thought instead. */
+    private static Command typing(String said) {
+        Matcher m = TYPE.matcher(said);
+        if (!m.matches() || m.group(1).matches("(?i)(a|an|me|my|something|some|up|the|sebuah|pesan untuk)\\b.*")) return null;
+        String text = m.group(1).trim(), where = "";
+        Matcher in = INTO.matcher(text);
+        if (in.matches()) { text = in.group(1).trim(); where = in.group(2).toLowerCase(Locale.ENGLISH); }
+        Command c = new Command(Kind.TYPE, text.replaceAll("^[\"\u201c']|[\"\u201d']$", ""));
+        c.field = where;
+        return c;
+    }
+
+    /** Splits "open WhatsApp and type test" into steps. Null means some part needs thought. */
+    static List<Command> steps(String said) {
+        List<Command> out = new ArrayList<>();
+        Matcher m = JOIN.matcher(said);
+        int from = 0; String joiner = "";
+        while (true) {
+            boolean more = m.find();
+            String part = said.substring(from, more ? m.start() : said.length()).trim();
+            if (!part.isEmpty()) {
+                Command c = parse(part), last = out.isEmpty() ? null : out.get(out.size() - 1);
+                boolean known = c.kind != Kind.UNKNOWN && c.kind != Kind.HELP && c.kind != Kind.TAKEOVER && (c.kind != Kind.STOP || last == null);
+                if (known) out.add(c);
+                else if (last != null && last.kind == Kind.TYPE && last.field.isEmpty()) out.set(out.size() - 1, new Command(Kind.TYPE, last.what + joiner + part)); // "and" was part of the text
+                else return null;
+            }
+            if (!more) break;
+            joiner = m.group().startsWith(",") ? m.group().trim() + " " : " " + m.group().trim() + " ";
+            from = m.end();
+        }
+        return out.isEmpty() ? null : out;
     }
 
     private static final Pattern SCROLL = Pattern.compile("^(?:(?:go|move|page|keep going) (?=(?:all the way )?(?:down|up)\\b)|(?:keep )?(?:scroll(?:ing)?|swip(?:e|ing)|geser)\\b ?)(.*)$");
@@ -68,6 +182,8 @@ final class Command {
     static boolean no(String said) { return clean(said).matches("(.* )?(no|nope|don't|do not|stop|cancel|wrong|wait|never ?mind|tidak|tak|(e?ng)?gak?|ndak|jangan|batal|bukan|salah|tunggu|berhenti)( .*)?"); }
     /** Things that are hard to undo, so Jarvis asks first. */
     static boolean risky(String label) { return RISKY.matcher(label.toLowerCase(Locale.ENGLISH)).find(); }
+    /** Places where any tap could change the tablet itself. */
+    static boolean careful(CharSequence pkg) { return pkg != null && pkg.toString().matches("(?i).*(\\.settings|packageinstaller|permissioncontroller|com\\.android\\.vending|jarvis).*"); }
     /** Banking, wallets, passwords and ChatGPT. Jarvis never reads or taps there. */
     static boolean offLimits(CharSequence pkg) { return pkg == null || PRIVATE.matcher(pkg.toString().toLowerCase(Locale.ENGLISH)).find(); }
 

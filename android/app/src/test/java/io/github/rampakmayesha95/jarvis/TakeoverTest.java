@@ -1,0 +1,218 @@
+package io.github.rampakmayesha95.jarvis;
+
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+import android.app.Application;
+import android.content.Intent;
+import android.graphics.Rect;
+import android.os.Looper;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowSettings;
+
+/** Whole jobs on a pretend WhatsApp screen with a pretend Gemini that counts how often it is asked. */
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35)
+public class TakeoverTest {
+    public static class Fake extends Hands {
+        AccessibilityNodeInfo root; List<Integer> global = new ArrayList<>();
+        String photo = "UElDVFVSRQ=="; List<android.graphics.Point> pokes = new ArrayList<>();
+        @Override AccessibilityNodeInfo root() { return root; }
+        @Override void see(java.util.function.Consumer<String> d) { spots(this, new Rect(0, 0, 2560, 1600)); d.accept(photo); }
+        @Override boolean poke(android.graphics.Point p, boolean hold) { pokes.add(p); return true; }
+    }
+    private static void spots(Hands h, Rect r) { try { java.lang.reflect.Field f = Hands.class.getDeclaredField("pictured"); f.setAccessible(true); f.set(h, r); } catch (ReflectiveOperationException e) { throw new AssertionError(e); } }
+    private final Application app = RuntimeEnvironment.getApplication();
+    private final List<String> did = new ArrayList<>(), asked = Collections.synchronizedList(new ArrayList<>());
+    private final Deque<String> answers = new ArrayDeque<>();
+    private volatile boolean silent, slowFirst, noPictures;
+    private ServiceController<JarvisService> c;
+    private Fake h;
+    private ServerSocket s;
+    private AccessibilityNodeInfo message, search;
+
+    private AccessibilityNodeInfo node(AccessibilityNodeInfo parent, String text, String about, int l, int t, int r, int b, boolean click) {
+        AccessibilityNodeInfo n = AccessibilityNodeInfo.obtain(); n.setText(text); n.setContentDescription(about); n.setBoundsInScreen(new Rect(l, t, r, b)); n.setVisibleToUser(true); n.setEnabled(true); n.setClickable(click); n.setPackageName("com.whatsapp");
+        shadowOf(n).setOnPerformActionListener((a, x) -> { String name = text.isEmpty() ? about : text; if (a == AccessibilityNodeInfo.ACTION_CLICK) did.add("tap " + name); if (a == AccessibilityNodeInfo.ACTION_LONG_CLICK) did.add("hold " + name); if (a == AccessibilityNodeInfo.ACTION_SET_TEXT) did.add("type " + x.getCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE)); if (a == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId()) did.add("enter"); return true; });
+        if (parent != null) shadowOf(parent).addChild(n); return n;
+    }
+
+    @Before public void start() throws Exception {
+        shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.READ_CONTACTS);
+        ShadowSettings.setCanDrawOverlays(true);
+        Robolectric.setupContentProvider(TalkTest.People.class, "com.android.contacts");
+        s = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
+        Thread t = new Thread(() -> { while (!s.isClosed()) try { Socket x = s.accept(); new Thread(() -> { try { answer(x); } catch (Exception ignored) { } }).start(); } catch (IOException ignored) { } });
+        t.setDaemon(true); t.start();
+        Mind.site = "http://127.0.0.1:" + s.getLocalPort() + "/";
+        Mind.box(app).edit().putString("key", "good").commit();
+        h = Robolectric.buildService(Fake.class).get(); Hands.on = h;
+        h.root = node(null, "", "", 0, 0, 2560, 1600, false);
+        node(h.root, "", "Communities", 0, 600, 90, 660, true);
+        search = node(h.root, "Ask Meta AI or Search", "", 200, 200, 1000, 280, true);
+        AccessibilityNodeInfo row = node(h.root, "", "", 180, 900, 1010, 1040, true);
+        node(row, "bagas sunday football", "", 300, 910, 800, 950, false); node(row, "bagas reacted to Video", "", 300, 970, 800, 1010, false);
+        AccessibilityNodeInfo file = node(h.root, "", "", 180, 1100, 1010, 1240, true); file.setLongClickable(true); node(file, "jarvis-lite.apk", "", 300, 1110, 800, 1150, false);
+        node(h.root, "terserah", "", 1050, 1180, 1200, 1220, false);
+        node(h.root, "", "Delete", 2300, 40, 2360, 100, true);
+        message = node(h.root, "", "", 1050, 1450, 2300, 1530, true); message.setEditable(true); message.setHintText("Message");
+        node(h.root, "", "Send", 2400, 1450, 2500, 1530, true);
+        Log.clear(); shadowOf(h).getGlobalActionsPerformed().clear();
+        c = Robolectric.buildService(JarvisService.class, new Intent(app, JarvisService.class).setAction(JarvisService.TALK)).create().startCommand(0, 1);
+        app("WhatsApp", "com.whatsapp"); app("YouTube", "com.google.android.youtube");
+    }
+    @After public void stop() throws Exception { silent = false; Hands.on = null; c.destroy(); s.close(); }
+
+    private void app(String name, String pkg) {
+        android.content.pm.ResolveInfo y = new android.content.pm.ResolveInfo(); y.activityInfo = new android.content.pm.ActivityInfo(); y.activityInfo.packageName = pkg; y.activityInfo.name = pkg + ".Main"; y.activityInfo.applicationInfo = new android.content.pm.ApplicationInfo(); y.activityInfo.applicationInfo.packageName = pkg; y.nonLocalizedLabel = name;
+        shadowOf(app.getPackageManager()).addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), y);
+    }
+    private void answer(Socket x) throws Exception {
+        InputStream in = new BufferedInputStream(x.getInputStream()); int size = 0; String first = null;
+        while (true) { StringBuilder b = new StringBuilder(); for (int k; (k = in.read()) >= 0 && k != '\n'; ) if (k != '\r') b.append((char) k); if (first == null) first = b.toString(); if (b.length() == 0) break; if (b.toString().toLowerCase().startsWith("content-length:")) size = Integer.parseInt(b.substring(15).trim()); }
+        String body = new String(in.readNBytes(size), StandardCharsets.UTF_8);
+        if (first.startsWith("GET")) { x.close(); return; }
+        asked.add(body);
+        while (silent || slowFirst && first.contains(Mind.FREE[0])) Thread.sleep(20);
+        if (noPictures && body.contains("inlineData")) { byte[] e = "{\"error\":{\"message\":\"image not supported\"}}".getBytes(); x.getOutputStream().write(("HTTP/1.1 400 X\r\nContent-Length: " + e.length + "\r\nConnection: close\r\n\r\n").getBytes()); x.getOutputStream().write(e); x.close(); return; }
+        byte[] o = (answers.isEmpty() ? "" : answers.poll()).getBytes(StandardCharsets.UTF_8);
+        x.getOutputStream().write(("HTTP/1.1 200 X\r\nContent-Length: " + o.length + "\r\nConnection: close\r\n\r\n").getBytes()); x.getOutputStream().write(o); x.close();
+    }
+    private static String part(String p) { return "data: {\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[" + p + "]}}]}\r\n\r\n"; }
+    private static String call(String name, String args) { return part("{\"functionCall\":{\"name\":\"" + name + "\",\"args\":{" + args + "}}}"); }
+    private static void pass(long ms) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)); }
+    private void hear(String w) { did.clear(); c.get().heard(w); pass(4000); }
+    private void until(java.util.function.BooleanSupplier ok) throws Exception { for (int i = 0; i < 200 && !ok.getAsBoolean(); i++) { pass(50); Thread.sleep(15); } assertTrue(Log.all() + did, ok.getAsBoolean()); }
+    /** The number Gemini would see for something on the screen. */
+    private int number(String t) { for (String l : h.look().split("\n")) if (l.contains(t)) return Integer.parseInt(l.split(" ")[0]); throw new AssertionError(t); }
+
+    @Test public void tapsWhatYouNameWithoutGemini() {
+        String[][] all = {{"open communities", "tap Communities"}, {"search", "tap Ask Meta AI or Search"}, {"open search", "tap Ask Meta AI or Search"}, {"Open Bagas", "tap "}, {"open bagas's chat", "tap "}, {"communities", "tap Communities"}, {"hold jarvis light apk", "hold "}};
+        for (String[] a : all) { hear(a[0]); assertEquals(a[0] + Log.all(), Arrays.asList(a[1]), did); }
+        assertTrue("Gemini was never asked", asked.isEmpty());
+    }
+
+    @Test public void typesInTheNearestPlace() {
+        hear("open WhatsApp and type test"); assertEquals(Log.all(), Arrays.asList("type test"), did);
+        hear("Type I'm on my way and I'll call you"); assertEquals(Arrays.asList("type I'm on my way and I'll call you"), did);
+        assertTrue(asked.isEmpty());
+    }
+
+    @Test public void searchesInsideTheApp() { search.setEditable(true); hear("search for bagas"); assertTrue(Log.all() + did, did.contains("type bagas") && did.contains("enter")); assertTrue(asked.isEmpty()); }
+
+    @Test public void takesAScreenshot() { hear("take a screenshot"); assertEquals(Arrays.asList(Hands.GLOBAL_ACTION_TAKE_SCREENSHOT), shadowOf(h).getGlobalActionsPerformed()); assertTrue(asked.isEmpty()); }
+
+    private String opened() { Intent i = null, n; while ((n = shadowOf(app).getNextStartedActivity()) != null) i = n; return i == null ? "nothing" : i.getAction() + " " + i.getPackage() + " " + i.getDataString() + " " + i.getExtras(); }
+
+    /** Everyday commands. None may need Gemini, and each must do the right thing. */
+    @Test public void everydayCommandsDoNotNeedGemini() {
+        app("Spotify", "com.spotify.music"); app("Settings", "set"); app("YouTube Music", "ytm"); app("Chrome", "chrome");
+        String[][] all = {{"play Mr lover Man on spotify", "PLAY_FROM_SEARCH com.spotify.music .*mr lover man.*"}, {"play the box", "PLAY_FROM_SEARCH com.spotify.music.*the box.*"}, {"open spotify and play blinding lights", "PLAY_FROM_SEARCH com.spotify.music.*blinding lights.*"}, {"putar hindia di youtube music", "PLAY_FROM_SEARCH ytm.*hindia.*"}, {"play lofi on youtube", "youtube.com/results.*lofi"},
+            {"set a timer for 10 minutes", "SET_TIMER.*600.*"}, {"five minute timer", "SET_TIMER.*300.*"}, {"half an hour timer", "SET_TIMER.*1800.*"}, {"set an alarm for 7:30 am", "SET_ALARM.*"}, {"pasang alarm jam 6 pagi", "SET_ALARM.*"}, {"search for SQL joins on youtube", "youtube.com/results.*sql%20joins"}, {"google best laptops for students", "google.com/search.*best%20laptops"}, {"navigate to KLCC", "maps.*klcc"},
+            {"open github.com", "https://github.com"}, {"open wifi settings", "WIFI_SETTINGS"}, {"turn on bluetooth", "BLUETOOTH_SETTINGS"}, {"open YouTube", "MAIN"}, {"buka youtube", "MAIN"}, {"can you open Chrome for me", "MAIN"}, {"launch settings", "MAIN"}};
+        StringBuilder bad = new StringBuilder();
+        for (String[] a : all) { opened(); hear(a[0]); String o = opened(); if (!java.util.regex.Pattern.compile(a[1]).matcher(o).find()) bad.append(a[0]).append(" -> ").append(o).append('\n'); c.get().cancel(); }
+        for (String w : new String[]{"screenshot this", "show my notifications", "recent apps", "go back", "go home", "volume up", "mute", "pause", "next song", "resume", "open quick settings", "tap communities", "press communities", "click on search", "find bagas", "type hello", "ketik halo semua", "bagas sunday football"}) { int n = asked.size(); hear(w); if (asked.size() > n) bad.append(w).append(" -> asked Gemini\n"); c.get().cancel(); }
+        assertEquals("", bad.toString()); assertTrue(asked.isEmpty());
+    }
+
+    /** Talk and harder jobs must go to Gemini, and must never be mistaken for a tap or a command. */
+    @Test public void talkAndHarderJobsGoToGemini() throws Exception {
+        for (String w : new String[]{"what's the capital of France", "explain normalization to me", "play the first video", "play something relaxing", "type a message to my lecturer about the deadline", "delete all my screenshots", "I'm tired", "help me plan my week", "open the second chat from the top", "rename this file to report final", "summarise this page", "how do I search in WhatsApp", "should I send it", "reply to bagas saying I'm coming", "next week I have an exam", "make a new folder called uni"}) {
+            int n = asked.size(); answers.add(part("{\"text\":\"ok\"}")); did.clear(); c.get().heard(w); until(() -> asked.size() > n); assertTrue(w + did, did.isEmpty()); pass(3000); Thread.sleep(30); pass(500);
+        }
+    }
+
+    @Test public void knowsWhatYouJustDid() throws Exception {
+        hear("open communities"); answers.add(part("{\"text\":\"The communities page.\"}")); c.get().heard("what did I just open"); until(() -> Log.all().contains("Jarvis: The communities page."));
+        assertTrue(asked.get(0), asked.get(0).contains("open communities"));
+        answers.add(part("{\"text\":\"Sure.\"}")); c.get().heard("tell me more about that"); until(() -> Log.all().contains("Jarvis: Sure.")); assertTrue("the chat so far goes along", asked.get(1).contains("The communities page."));
+    }
+
+    private static org.robolectric.shadows.ShadowSpeechRecognizer ear() { return shadowOf(org.robolectric.shadows.ShadowSpeechRecognizer.getLatestSpeechRecognizer()); }
+    private static android.os.Bundle words(String w) { android.os.Bundle b = new android.os.Bundle(); b.putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, new ArrayList<>(Arrays.asList(w))); return b; }
+    private void ears() {
+        android.content.ComponentName n = new android.content.ComponentName("ears", "ears.Service"); shadowOf(app.getPackageManager()).addServiceIfNotPresent(n);
+        shadowOf(app.getPackageManager()).addIntentFilterForService(n, new android.content.IntentFilter(android.speech.RecognitionService.SERVICE_INTERFACE));
+        pass(3000); c.get().cancel(); Log.clear(); did.clear(); c.get().onStartCommand(new Intent(app, JarvisService.class).setAction(JarvisService.TALK), 0, 2); pass(500);
+    }
+
+    @Test public void sayingItsNameTwiceChangesNothing() { ears(); ear().triggerOnResults(words("Jarvis")); pass(600); assertFalse(Log.all().contains("You said")); ear().triggerOnResults(words("Jarvis open communities")); pass(3000); assertEquals(Arrays.asList("tap Communities"), did); assertTrue(asked.isEmpty()); }
+
+    @Test public void letsYouThinkInTheMiddle() throws Exception {
+        ears(); answers.add(part("{\"text\":\"Done, boss.\"}"));
+        ear().triggerOnResults(words("I want you to write a message to")); pass(3500); assertFalse("still waiting", Log.all().contains("You said"));
+        ear().triggerOnPartialResults(words("my lecturer")); pass(2500); assertFalse("never cuts in while you talk", Log.all().contains("You said"));
+        ear().triggerOnResults(words("my lecturer about the deadline")); pass(1500); assertFalse(Log.all().contains("You said"));
+        pass(1500); assertTrue(Log.all(), Log.all().contains("You said: I want you to write a message to my lecturer about the deadline")); until(() -> asked.size() == 1);
+    }
+
+    @Test public void clearCommandsDoNotWait() { ears(); ear().triggerOnPartialResults(words("open communities")); pass(2500); assertEquals(Arrays.asList("tap Communities"), did); }
+
+    private static int count(String all, String w) { return all.split(java.util.regex.Pattern.quote(w), -1).length - 1; }
+
+    @Test public void seesThePictureAndTapsASpotInIt() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit();
+        answers.add(call("tap_spot", "\"x\":500,\"y\":250,\"what\":\"the man in the green shirt\"")); answers.add(part("{\"text\":\"It is playing.\"}"));
+        c.get().heard("put on the one with the man in the green shirt"); until(() -> Log.all().contains("Jarvis: It is playing."));
+        assertEquals(Arrays.asList(new android.graphics.Point(1280, 400)), h.pokes);
+        assertEquals("a picture goes with the request", 1, count(asked.get(0), "inlineData")); assertEquals("only the newest picture goes along", 1, count(asked.get(1), "inlineData"));
+        answers.add(part("{\"text\":\"Paris.\"}")); c.get().heard("what's the capital of France"); until(() -> Log.all().contains("Jarvis: Paris.")); assertEquals("no picture for a plain question", 0, count(asked.get(2), "inlineData"));
+        answers.add(part("{\"text\":\"Your chats.\"}")); c.get().heard("what's on my screen"); until(() -> Log.all().contains("Jarvis: Your chats.")); assertEquals("really looks", 1, count(asked.get(3), "inlineData"));
+    }
+
+    @Test public void noPictureLeavesWithoutYourYes() throws Exception { answers.add(part("{\"text\":\"ok\"}")); c.get().heard("what does this page say about me"); until(() -> asked.size() == 1); assertFalse(asked.get(0).contains("inlineData") || asked.get(0).contains("bagas")); }
+
+    @Test public void aRiskySpotNeedsAYes() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); answers.add(call("tap_spot", "\"x\":957,\"y\":930,\"what\":\"a green arrow\"")); answers.add(part("{\"text\":\"Left it.\"}"));
+        c.get().heard("reply for me with that one"); until(() -> Log.all().contains("Tap a green arrow. Okay?")); assertTrue("Android knows it is the Send button", h.pokes.isEmpty()); c.get().answer(false); until(() -> Log.all().contains("Left it.")); assertTrue(h.pokes.isEmpty());
+    }
+
+    @Test public void goesOnWithoutPicturesIfGoogleRefusesThem() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); noPictures = true; answers.add(part("{\"text\":\"Did it from the list.\"}"));
+        c.get().heard("sort this out for me"); until(() -> Log.all().contains("Jarvis: Did it from the list.")); noPictures = false;
+    }
+
+    @Test public void neverPicturesPasswords() { Hands real = new Hands() { @Override AccessibilityNodeInfo root() { return h.root; } }; String[] got = {null}; AccessibilityNodeInfo p = node(h.root, "", "", 0, 0, 500, 60, true); p.setPassword(true); real.see(x -> got[0] = x); assertEquals("", got[0]); assertFalse(h.look().contains("secret")); }
+
+    @Test public void picturesAreSmallEnoughToSendFast() { android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(2560, 1600, android.graphics.Bitmap.Config.ARGB_8888); byte[] j = android.util.Base64.decode(Hands.jpeg(b), 0); android.graphics.Bitmap k = android.graphics.BitmapFactory.decodeByteArray(j, 0, j.length); assertEquals(1280, k.getWidth()); assertEquals(800, k.getHeight()); }
+
+    @Test public void aSlowModelLosesTheRace() throws Exception {
+        long was = Mind.HEADSTART; Mind.HEADSTART = 150; slowFirst = true; answers.add(part("{\"text\":\"Here you go.\"}"));
+        try { c.get().heard("tell me a story"); until(() -> Log.all().contains("Jarvis: Here you go.")); assertTrue(Log.all().contains("Also asking")); } finally { Mind.HEADSTART = was; slowFirst = false; }
+    }
+
+    @Test public void sendingNeedsAYes() { hear("send it"); assertTrue(did.isEmpty()); assertTrue(Log.all().contains("Tap Send. Okay?")); hear("yes"); assertEquals(Arrays.asList("tap Send"), did); hear("tap send"); hear("no"); assertTrue(did.isEmpty()); }
+
+    @Test public void chatIsNotATap() throws Exception { answers.add(part("{\"text\":\"That means up to you.\"}")); did.clear(); c.get().heard("terserah"); until(() -> Log.all().contains("Jarvis: That means up to you.")); assertTrue(did.isEmpty()); }
+
+    @Test public void deletesAFileAfterOneYesEach() throws Exception {
+        answers.add(call("use_screen", "")); did.clear(); c.get().heard("delete jarvis light APK");
+        until(() -> Log.all().contains("send pictures of your screen")); assertFalse("nothing sent before the yes", asked.get(0).contains("bagas"));
+        answers.add(call("hold", "\"number\":" + number("jarvis-lite"))); answers.add(call("tap", "\"number\":" + number("Delete"))); answers.add(part("{\"text\":\"Deleted it, boss.\"}"));
+        c.get().heard("yes"); until(() -> Log.all().contains("Tap Delete. Okay?"));
+        assertTrue("the screen went along at once", asked.get(1).contains("jarvis-lite.apk")); assertFalse(did.contains("tap Delete"));
+        c.get().heard("yes"); until(() -> Log.all().contains("Jarvis: Deleted it, boss."));
+        assertTrue(did.toString(), did.contains("tap Delete") && did.get(0).startsWith("hold")); assertEquals("four questions in all", 4, asked.size());
+    }
+
+    @Test public void noMeansItIsNotDone() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); answers.add(call("tap", "\"number\":" + number("Send"))); answers.add(part("{\"text\":\"Okay, left it.\"}"));
+        did.clear(); c.get().heard("reply to them for me with that"); until(() -> Log.all().contains("Tap Send. Okay?")); c.get().answer(false); until(() -> Log.all().contains("Okay, left it.")); assertTrue(did.isEmpty());
+    }
+
+    @Test public void neverHangsAndYouCanCutIn() throws Exception {
+        silent = true; c.get().heard("write me a poem about rain"); until(() -> asked.size() > 0);
+        c.get().interrupt(); assertTrue(Log.all().contains("You cut in")); hear("open communities"); assertEquals("works at once, while Gemini still hangs", Arrays.asList("tap Communities"), did);
+        c.get().heard("write me a poem about rain"); pass(25000); assertTrue(Log.all().contains("Gemini is too slow right now"));
+    }
+}

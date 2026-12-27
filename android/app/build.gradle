@@ -6,8 +6,8 @@ android {
         applicationId 'io.github.rampakmayesha95.jarvis'
         minSdk 26
         targetSdk 35
-        versionCode 4
-        versionName '0.4'
+        versionCode 5
+        versionName '0.5'
         ndk { abiFilters 'arm64-v8a' }
     }
     buildFeatures { buildConfig true }
@@ -22,7 +22,7 @@ android {
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
     packaging { jniLibs { useLegacyPackaging true } }
     androidResources { noCompress 'onnx' }
-    testOptions { unitTests { includeAndroidResources true; all { maxHeapSize '2g'; systemProperty 'robolectric.graphicsMode', 'NATIVE'; systemProperty 'wavs', System.getenv('WAVS') ?: ''; if (System.getenv('MAVEN_COPY')) systemProperty 'robolectric.dependency.repo.url', System.getenv('MAVEN_COPY'); systemProperty 'shots', System.getenv('SHOTS') ?: '' } } }
+    testOptions { unitTests { includeAndroidResources true; all { maxHeapSize '2g'; maxParallelForks = 2; systemProperty 'robolectric.graphicsMode', 'NATIVE'; systemProperty 'wavs', System.getenv('WAVS') ?: ''; if (System.getenv('MAVEN_COPY')) systemProperty 'robolectric.dependency.repo.url', System.getenv('MAVEN_COPY'); systemProperty 'shots', System.getenv('SHOTS') ?: '' } } }
 }
 dependencies {
     implementation 'androidx.browser:browser:1.8.0'
