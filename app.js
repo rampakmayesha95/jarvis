@@ -2,6 +2,7 @@ import * as g from './lib/google.js';
 import * as S from './lib/sync.js';
 import * as ai from './lib/ai.js';
 import { makeChat } from './lib/chat.js';
+import { makeLearn } from './lib/learn.js';
 import { now, readDate, passed, iso, nice, short, weekday, long, clock, quickAdd } from './lib/dates.js';
 
 const { state } = S;
@@ -20,7 +21,7 @@ function h(tag, props, ...kids) {
   e.append(...kids.flat(9).filter(x => x !== null && x !== undefined && x !== false && x !== ''));
   return e;
 }
-const ICONS = { up: 'M12 19V5M6 11l6-6 6 6', down: 'M7 10l5 5 5-5', stop: 'M7 7h10v10H7z', chat: 'M4 5h16v11H10l-5 4v-4H4z', today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', out: 'M8 16L17 7M9 7h8v8', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
+const ICONS = { note: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5', learn: 'M4 5h5a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H4zM20 5h-5a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h6z', up: 'M12 19V5M6 11l6-6 6 6', down: 'M7 10l5 5 5-5', stop: 'M7 7h10v10H7z', chat: 'M4 5h16v11H10l-5 4v-4H4z', today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', out: 'M8 16L17 7M9 7h8v8', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
 function icon(name) {
   const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p); return s;
@@ -44,7 +45,7 @@ function tick(t) {
   if (done) toast(`Done: ${t.v.title}`, () => S.change([logged('edit', 'Tasks', t.key, { done: 'FALSE' }, `Unticked task: ${t.v.title}`)]));
 }
 function remove(tab, row, name) {
-  const what = tab === 'Tasks' ? 'task' : 'project';
+  const what = { Tasks: 'task', Notes: 'note' }[tab] || 'project';
   S.change([logged('edit', tab, row.key, { 'deleted at': new Date().toISOString() }, `Deleted ${what}: ${name}`)]);
   toast(`Deleted: ${name}`, () => S.change([logged('edit', tab, row.key, { 'deleted at': '' }, `Restored ${what}: ${name}`)]));
 }
@@ -95,6 +96,24 @@ function editTask(t, preset = {}) {
     const id = 't-' + crypto.randomUUID(); return S.change([logged('add', 'Tasks', id, { id, ...set, done: 'FALSE' }, `Added task: ${set.title}`)]);
   }, t ? 'Save task' : 'Add task', t && h('button', { type: 'button', class: 'btn quiet', onclick: () => { closeSheet(true); remove('Tasks', t, t.v.title); } }, 'Delete task')), dirty([title, proj, due.date, due.time, pr]));
 }
+const KINDS = ['Note', 'Cover letter', 'Email'];
+const notes = about => S.view('Notes').filter(x => !x.v['deleted at'] && (about === undefined || x.v.about === about));
+// Writing is kept on this device while you type, so closing the app never loses it.
+function editNote(x, preset = {}) {
+  const v = x?.v || { about: '', kind: 'Note', title: '', text: '', ...preset }, slot = 'note-' + (x ? x.key : 'new-' + v.about), old = local.get(slot), kept = preset.text ? null : old;
+  if (preset.text && old?.text.trim()) v.text = old.text.includes(preset.text) ? old.text : `${old.text}\n\n${preset.text}`; // add to an unsaved note, never replace it
+  const about = [['', 'Nothing'], ...projects().map(p => [p.key, p.v.name]), ...jobs().filter(j => j.key).map(j => [j.key, j.v.Company])];
+  const title = input(kept?.title ?? v.title, { maxlength: 200, placeholder: 'Leave blank to use the first line' }), kind = select(KINDS, kept?.kind ?? v.kind), on = select(about, kept?.about ?? v.about), text = h('textarea', { rows: 12, maxlength: 30000, class: 'write', value: kept?.text ?? v.text });
+  const hold = () => local.set(slot, { title: title.value, kind: kind.value, about: on.value, text: text.value }); [title, kind, on, text].forEach(e => e.addEventListener('input', hold)); if (preset.text) hold();
+  const forget = () => localStorage.removeItem('jarvis-' + slot), copy = () => navigator.clipboard.writeText(text.value).then(() => toast('Copied'), () => toast('Could not copy'));
+  openSheet(x ? 'Edit note' : 'New note', form([kept && h('p', { class: 'lead' }, 'This has changes you have not saved yet.'), field('Text', text), field('Title', title), h('div', { class: 'two' }, field('Kind', kind), field('About', on)),
+    h('div', { class: 'two' }, h('button', { type: 'button', class: 'btn', onclick: copy }, 'Copy'), h('button', { type: 'button', class: 'btn', onclick: () => { if (!text.value.trim()) return toast('Write something first.'); hold(); closeSheet(true); chat.about({ id: on.value, kind: kind.value, label: title.value.trim() || kind.value, text: text.value }, 'Improve this. Keep my meaning and my facts, and do not add new facts. Show the new version, then list what you changed.'); } }, 'Improve with AI'))], () => {
+    if (!text.value.trim()) return 'Write something first.';
+    const set = { about: on.value, kind: kind.value, title: title.value.trim() || text.value.trim().split('\n')[0].slice(0, 80), text: text.value }, id = x?.key || 'n-' + crypto.randomUUID();
+    return S.change([logged(x ? 'edit' : 'add', 'Notes', id, x ? set : { id, ...set }, `${x ? 'Edited' : 'Added'} ${set.kind.toLowerCase()}: ${set.title}`)]).then(() => { forget(); toast('Note saved'); });
+  }, 'Save', [kept && h('button', { type: 'button', class: 'btn quiet', onclick: () => { if (confirm('Throw away the changes you have not saved?')) { forget(); closeSheet(true); } } }, 'Throw away unsaved changes'), x && h('button', { type: 'button', class: 'btn quiet', onclick: () => { forget(); closeSheet(true); remove('Notes', x, x.v.title); } }, 'Delete note')]));
+}
+const noteRow = x => h('div', { class: 'row' }, h('span', { class: 'mark' }, icon('note')), h('button', { class: 'open', id: 'n-' + x.key, onclick: () => { closeSheet(); if (!sheet.open) editNote(x); } }, h('span', { class: 'what' }, h('b', {}, x.v.title), h('small', {}, [x.v.kind, local.get('note-' + x.key) && 'Unsaved changes', x.waiting && 'Waiting to save'].filter(Boolean).join(', ')))));
 // A short pause before something big.
 const bismillah = (when, next) => openSheet(`Say Bismillah ${when}`, [h('p', { class: 'ar', lang: 'ar', dir: 'rtl' }, '\u0628\u0650\u0633\u0652\u0645\u0650 \u0627\u0644\u0644\u0651\u064e\u0647\u0650'), h('p', { class: 'lead mid' }, 'In the name of Allah'), next]);
 const goOn = (words, act) => h('button', { class: 'btn main', id: 'bismillah', onclick: act }, words);
@@ -115,7 +134,7 @@ function editJob(j) {
   const wasDate = da.value;
   st.addEventListener('change', () => { if (st.value === 'Applied' && !da.value) da.value = iso(now().day); });
   const facts = [['Closes', j.v.Closes + (passed(j.closes, n) ? ' (closed)' : '')], ['Type', j.v.Type], ['Office', j.v['Office area']], ['From home', j.v['From home (Pantai)'] ?? j.v['From home']], ['How to apply', j.v['How to apply']], ['Cover letter ready', j.v['Cover letter ready']]];
-  openSheet(j.v.Company, [h('p', { class: 'lead' }, j.v.Role), jobLink(j), h('button', { class: 'btn', onclick: () => { closeSheet(); if (!sheet.open) chat.about(shareJob(j), 'Help me prepare for this role: what they probably want, what to show, and 5 questions to practise.'); } }, 'Ask AI about this'), h('dl', {}, facts.filter(f => f[1]).map(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])),
+  openSheet(j.v.Company, [h('p', { class: 'lead' }, j.v.Role), jobLink(j), h('div', { class: 'two' }, h('button', { class: 'btn', onclick: () => { closeSheet(); if (!sheet.open) chat.about(shareJob(j), 'Help me prepare for this role: what they probably want, what to show, and 5 questions to practise.'); } }, 'Ask AI'), h('button', { class: 'btn', onclick: () => { closeSheet(); if (!sheet.open) editNote(null, { about: j.key, kind: 'Cover letter' }); } }, 'Write a letter')), h('button', { class: 'btn', onclick: () => { closeSheet(); if (!sheet.open) chat.about(shareJob(j), 'Write a short cover letter for this role, under 250 words. You do not know me yet, so put [brackets] wherever you need a fact about me. Do not make anything up. Give only the letter.'); } }, 'Draft a letter with AI'), notes(j.key).length ? h('div', { class: 'panel' }, notes(j.key).map(noteRow)) : null, h('dl', {}, facts.filter(f => f[1]).map(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])),
     j.locked ? h('p', { class: 'error' }, 'This row has no link, or the same link as another row, so Jarvis cannot safely change it. Edit it in the Sheet.') :
     form([field('Status', st), field('Date applied', da, applied.kind === 'unknown' ? `The Sheet says "${applied.raw}".` : ''), field('Notes', no)], () => {
       const set = { Status: st.value, Notes: no.value };
@@ -158,7 +177,7 @@ function account() {
 /* ---------- AI ---------- */
 const due = t => (t.v['due date'] ? `, due ${t.v['due date']}` : '');
 const shareProject = p => { const open = tasks().filter(t => t.v['project id'] === p.key && !t.done); return { id: p.key, kind: 'Project', label: p.v.name, text: [`Project: ${p.v.name}`, p.v.status && `Status: ${p.v.status}`, p.v.progress && `Progress: ${p.v.progress}%`, p.v['next step'] && `Next step: ${p.v['next step']}`, open.length && 'Open tasks:', ...open.map(t => `- ${t.v.title}${due(t)}`)].filter(Boolean).join('\n') }; };
-const shareJob = j => ({ id: '', kind: 'Internship', label: j.v.Company, text: [`Company: ${j.v.Company}`, `Role: ${j.v.Role}`, `Type: ${j.v.Type}`, `Closes: ${j.v.Closes || 'Not stated'}`, `My status: ${j.v.Status}`].join('\n') });
+const shareJob = j => ({ id: j.key, kind: 'Internship', label: j.v.Company, text: [`Company: ${j.v.Company}`, `Role: ${j.v.Role}`, `Type: ${j.v.Type}`, `Closes: ${j.v.Closes || 'Not stated'}`, `My status: ${j.v.Status}`].join('\n') });
 const shareWeek = () => { const n = now(), l = [...tasks().filter(t => !t.done && t.due.kind === 'date' && t.due.day <= n.day + 7).map(t => ({ d: t.due, s: `- ${t.v.title} (${t.project})${due(t)}${t.v.priority === 'High' ? ', high priority' : ''}` })), ...jobs().filter(j => j.status === 'Not applied' && j.closes.kind === 'date' && !passed(j.closes, n) && j.closes.day <= n.day + 7).map(j => ({ d: j.closes, s: `- Apply to ${j.v.Company}, closes ${j.v.Closes}` }))].sort((a, b) => byDue(a.d, b.d)); return { id: '', kind: 'Due in the next 7 days', label: 'My week', text: `Today is ${long(n.day)} ${iso(n.day).slice(0, 4)}.\n${l.map(x => x.s).join('\n') || 'Nothing is due.'}` }; };
 const shares = kind => [...(kind === 'week' || kind === 'all' ? [shareWeek()] : []), ...(kind === 'project' || kind === 'all' ? projects().map(shareProject) : []), ...(kind === 'job' || kind === 'all' ? jobs().filter(j => !passed(j.closes, now())).sort((a, b) => byDue(a.closes, b.closes)).map(shareJob) : [])];
 function makeTasks(items, about) {
@@ -169,7 +188,7 @@ function makeTasks(items, about) {
     try { await S.change(add); closeSheet(true); toast(`Added ${add.length} task${add.length === 1 ? '' : 's'}`); } catch { go.disabled = false; toast('This device could not store the tasks.'); } } },
     field('Project', proj), h('div', { class: 'panel pad' }, list.map(x => { const b = h('button', { type: 'button', class: 'row pick', role: 'checkbox', 'aria-checked': 'true', onclick: () => { x.on = !x.on; b.setAttribute('aria-checked', String(x.on)); name(); } }, h('span', { class: 'what' }, h('b', {}, x.title), x.due && h('small', {}, `Due ${x.due}`)), icon('today')); return b; })), go));
 }
-const chat = makeChat({ h, icon, openSheet, closeSheet, toast, shares, makeTasks, decide: act => bismillah('before you decide', goOn('Bismillah, continue', act)) });
+const chat = makeChat({ h, icon, openSheet, closeSheet, toast, shares, makeTasks, keepNote: (text, about) => editNote(null, { text, about: about || '', kind: jobs().some(j => j.key && j.key === about) ? 'Cover letter' : 'Note' }), decide: act => bismillah('before you decide', goOn('Bismillah, continue', act)) });
 
 /* ---------- screens ---------- */
 function statusText() {
@@ -265,14 +284,16 @@ function projectsPage() {
   return page('Projects', h('button', { class: 'btn main', id: 'newp', onclick: () => bismillah('before you start', goOn('Bismillah, start', () => editProject())) }, 'New project'),
     h('div', { class: 'cards' }, list.map(p => { const mine = all.filter(t => t.v['project id'] === p.key && !t.done); return h('a', { class: 'card', href: '#project/' + encodeURIComponent(p.key), id: 'p-' + p.key }, h('b', {}, p.v.name), h('small', {}, [p.v.status, `${mine.length} open task${mine.length === 1 ? '' : 's'}`, p.waiting && 'Waiting to save'].filter(Boolean).join(', ')), bar(p.v.progress), p.v['next step'] && h('p', {}, 'Next: ' + p.v['next step'])); })),
     !list.length && state.loaded && h('p', { class: 'none' }, 'No projects yet. Add your first one.'),
-    loose.length ? group('Tasks with no project', loose.sort((a, b) => byDue(a.due, b.due)).map(t => taskRow(t, n, ''))) : null);
+    loose.length ? group('Tasks with no project', loose.sort((a, b) => byDue(a.due, b.due)).map(t => taskRow(t, n, ''))) : null,
+    notes('').length ? group('Other notes', notes('').map(noteRow)) : null);
 }
 function projectPage(id) {
   const p = projects().find(x => x.key === id); if (!p) return page('Project not found', h('a', { class: 'btn', href: '#projects' }, 'All projects'));
   const mine = tasks().filter(t => t.v['project id'] === id).sort((a, b) => byDue(a.due, b.due)), open = mine.filter(t => !t.done), done = mine.filter(t => t.done), n = now();
-  return page(p.v.name, h('div', { class: 'acts' }, h('button', { class: 'btn main', id: 'newt', onclick: () => editTask(null, { 'project id': id }) }, 'Add task'), h('button', { class: 'btn', id: 'editp', onclick: () => editProject(p) }, 'Edit project'), h('button', { class: 'btn', id: 'askp', onclick: () => chat.about(shareProject(p), 'What should I do next on this project, and why?') }, 'Ask AI'), linkOut(p.v['Drive link'], 'Open Drive'), linkOut(p.v['chat link'], 'Open chat')),
+  return page(p.v.name, h('div', { class: 'acts' }, h('button', { class: 'btn main', id: 'newt', onclick: () => editTask(null, { 'project id': id }) }, 'Add task'), h('button', { class: 'btn', id: 'newn', onclick: () => editNote(null, { about: id }) }, 'Add note'), h('button', { class: 'btn', id: 'editp', onclick: () => editProject(p) }, 'Edit project'), h('button', { class: 'btn', id: 'askp', onclick: () => chat.about(shareProject(p), 'What should I do next on this project, and why?') }, 'Ask AI'), linkOut(p.v['Drive link'], 'Open Drive'), linkOut(p.v['chat link'], 'Open chat')),
     h('p', { class: 'lead' }, [p.v.status, p.v['next step'] && 'Next: ' + p.v['next step']].filter(Boolean).join('. ')), bar(p.v.progress),
     group('To do', open.map(t => taskRow(t, n, '')), 'No open tasks'),
+    notes(id).length ? group('Notes', notes(id).map(noteRow)) : null,
     done.length ? group('Done', done.map(t => taskRow(t, n, ''))) : null);
 }
 let find = '', type = 'All';
@@ -284,16 +305,19 @@ function jobsPage() {
     h('div', { class: 'board' }, groups.map(([s, l]) => group(s, l.map(j => jobRow(j, n)), 'None'))));
 }
 
+const learn = makeLearn({ h, icon, segs, group, rows: () => S.view('Learn'), ask: (s, words) => chat.about(s, words),
+  save: (l, set, fresh) => S.change([logged(fresh ? 'add' : 'edit', 'Learn', l.id, fresh ? { id: l.id, lesson: l.title, ...set } : set, `Finished lesson: ${l.title}, score ${set.score}`)]).catch(() => toast('This device could not store your score.')) });
+
 let lastView = '';
 function render() {
   if (dragging) { missed = true; return; } // never pull a card away from under a finger
   missed = false;
   const [view, id] = (location.hash.slice(1) || 'today').split('/'), at = document.activeElement?.id, sel = at === 'find' ? $('find').selectionStart : null;
-  const tab = view === 'project' ? 'projects' : view;
-  $('nav').replaceChildren(h('b', { class: 'logo' }, 'Jarvis'), ...[['today', 'Today', 'today'], ['projects', 'Projects', 'projects'], ['internships', 'Jobs', 'work'], ['ask', 'Ask', 'chat']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, 'aria-label': t, 'aria-current': tab === k && 'page' }, icon(i), h('span', {}, t))));
+  const tab = { project: 'projects', lesson: 'learn' }[view] || view;
+  $('nav').replaceChildren(h('b', { class: 'logo' }, 'Jarvis'), ...[['today', 'Today', 'today'], ['projects', 'Projects', 'projects'], ['internships', 'Jobs', 'work'], ['ask', 'Ask', 'chat'], ['learn', 'Learn', 'learn']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, 'aria-label': t, 'aria-current': tab === k && 'page' }, icon(i), h('span', {}, t))));
   if (!$('nav-add')) $('nav').after(h('button', { id: 'nav-add', 'aria-label': 'Quick add', onclick: quick }, icon('add'), h('span', {}, 'Quick add')));
   const y = scrollY;
-  if (view === 'ask') { if ($('main').firstChild !== chat.el) { $('main').replaceChildren(chat.el); chat.show(); } } else $('main').replaceChildren(view === 'projects' ? projectsPage() : view === 'project' ? projectPage(decodeURIComponent(id || '')) : view === 'internships' ? jobsPage() : today());
+  if (view === 'ask') { if ($('main').firstChild !== chat.el) { $('main').replaceChildren(chat.el); chat.show(); } } else if (view === 'lesson') { const e = learn.lesson(id); if ($('main').firstChild !== e) $('main').replaceChildren(e); } else $('main').replaceChildren(view === 'projects' ? projectsPage() : view === 'project' ? projectPage(decodeURIComponent(id || '')) : view === 'internships' ? jobsPage() : view === 'learn' ? page('Learn', null, ...learn.home()) : today());
   document.body.dataset.view = view;
   if (at && !sheet.open) { const e = $(at); e?.focus({ preventScroll: true }); if (sel !== null) e?.setSelectionRange(sel, sel); }
   scrollTo(0, location.hash === lastView ? y : 0); lastView = location.hash;
