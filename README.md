@@ -11,6 +11,7 @@ A personal hub for projects, tasks and internship applications. It is a plain we
 - `lib/chat.js`: the Ask screen
 - `lib/files.js`: the Docs and Sheets editors
 - `lib/moodle.js`, `lib/spectrum.js`: Spectrum, through the official Moodle app service. It also keeps the latest news in the hub Sheet for Claude to read, unless you switch that off
+- `lib/claude.js` writes the message that hands an assignment to a new Claude chat
 - `lib/learn.js`, `lib/lessons.js`: the Learn screens and the lessons
 - `sw.js`: lets the app open offline
 
