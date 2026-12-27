@@ -13,8 +13,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.speech.SpeechRecognizer;
+import android.text.InputType;
 import android.view.View;
 import android.view.WindowInsets;
+import android.widget.CheckBox;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -65,6 +68,7 @@ public class MainActivity extends Activity {
         row("Contacts", "To find who you want to call. Names stay on this tablet", has(Manifest.permission.READ_CONTACTS), () -> requestPermissions(new String[]{Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE}, 3));
         if (BuildConfig.HANDS) row("Jarvis hands", "To see the screen and tap", Hands.on != null, this::hands);
 
+        mind();
         head("Try it");
         boolean on = JarvisService.on != null;
         LinearLayout acts = new LinearLayout(this);
@@ -74,8 +78,9 @@ public class MainActivity extends Activity {
         TextView tips = Look.text(this, 15, Look.INK);
         tips.setLineSpacing(0, 1.35f);
         tips.setPadding(0, Look.dp(this, 14), 0, Look.dp(this, 12));
-        tips.setText("\u201cHey Jarvis\u201d, then:\n\u201cOpen YouTube\u201d\n" + (BuildConfig.HANDS ? "\u201cWhat's on my screen?\u201d\n\u201cScroll down\u201d\n\u201cTap search\u201d\n" : "") + "\u201cCall (name) on WhatsApp\u201d, then \u201cyes\u201d or \u201cno\u201d");
+        tips.setText("\u201cHey Jarvis\u201d, then:\n\u201cOpen YouTube\u201d\n" + (BuildConfig.HANDS ? "\u201cWhat's on my screen?\u201d\n\u201cScroll down\u201d\n\u201cTap search\u201d\n" : "") + "\u201cCall (name) on WhatsApp\u201d, then \u201cyes\u201d or \u201cno\u201d" + (Mind.ready(this) ? "\n\nOr just talk:\n\u201cI have three assignments and no energy. What do I do?\u201d\n\u201cExplain normalisation like I'm five\u201d\n\u201cTell Ahmad I'm running late\u201d\n\u201cRemember my supervisor is Dr Lim\u201d" : ""));
         page.addView(tips);
+        page.addView(set(Look.text(this, 13, Look.SOFT), "You can close this from recent apps. It keeps listening while its notification is showing. After a restart, open this once and turn it on again.\n"));
         LinearLayout web = new LinearLayout(this);
         add(web, "Open my Jarvis", false, this::jarvis);
         page.addView(web);
@@ -92,6 +97,44 @@ public class MainActivity extends Activity {
         add(copy, "Copy results", false, () -> { getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Jarvis test", report())); Log.add("Copied"); });
         page.addView(copy);
         page.addView(set(Look.text(this, 13, Look.SOFT), "\nThe results can show names and words from your screen. Check them before you share."));
+    }
+
+    private void mind() {
+        head("Its mind");
+        android.content.SharedPreferences box = Mind.box(this);
+        LinearLayout p = Look.panel(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        if (Mind.ready(this)) {
+            p.addView(set(Look.text(this, 15, Look.INK), "Gemini is connected"));
+            p.addView(set(Look.text(this, 13, Look.SOFT), "What you say after Hey Jarvis goes to Google, which may use it to improve its products. Don't say anything private."));
+            java.util.List<String> f = Mind.facts(box);
+            if (!f.isEmpty()) p.addView(set(Look.text(this, 13, Look.SOFT), "\nIt remembers:\n" + String.join("\n", f)));
+            LinearLayout a = new LinearLayout(this); a.setPadding(0, Look.dp(this, 12), 0, 0);
+            if (!f.isEmpty()) add(a, "Forget all", false, () -> { Mind.keep(box, new java.util.ArrayList<>()); draw(); });
+            add(a, "Remove key", false, () -> { box.edit().remove("key").apply(); draw(); });
+            p.addView(a);
+        } else {
+            p.addView(set(Look.text(this, 15, Look.INK), "Add your free Gemini key"));
+            p.addView(set(Look.text(this, 13, Look.SOFT), "Without it, Jarvis only knows a few fixed phrases. Get a key from Google AI Studio, copy it, then paste it here. It stays on this tablet."));
+            EditText k = new EditText(this);
+            k.setHint("Gemini key"); k.setTextColor(Look.INK); k.setHintTextColor(Look.SOFT); k.setTextSize(16); k.setSingleLine(true); k.setBackground(Look.box(this, Look.BACK, Look.LINE, 10)); k.setPadding(Look.dp(this, 12), Look.dp(this, 11), Look.dp(this, 12), Look.dp(this, 11));
+            k.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD); k.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(-1, -2); kp.topMargin = Look.dp(this, 12); p.addView(k, kp);
+            CheckBox free = new CheckBox(this); free.setText("The key says Free tier, and I have not set up billing for it"); free.setTextColor(Look.INK); free.setTextSize(14); free.setMinHeight(Look.dp(this, 48)); p.addView(free);
+            TextView err = Look.text(this, 14, Look.BLUE); err.setVisibility(View.GONE); err.setPadding(0, 0, 0, Look.dp(this, 10)); err.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); p.addView(err);
+            LinearLayout a = new LinearLayout(this);
+            add(a, "Save key", true, () -> {
+                String key = k.getText().toString().trim();
+                err.setVisibility(View.VISIBLE);
+                if (!key.matches("[\\w.-]{10,300}")) { err.setText("Paste the whole key, with no spaces."); return; }
+                if (!free.isChecked()) { err.setText("Check that it says Free tier first, so it can never cost you money."); return; }
+                err.setText("Checking");
+                new Thread(() -> { String bad = Mind.check(key); runOnUiThread(() -> { if (bad != null) { err.setText(bad); return; } box.edit().putString("key", key).apply(); Log.add("Gemini is connected"); draw(); }); }).start();
+            });
+            add(a, "Get a free key", false, () -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/app/apikey"))));
+            p.addView(a);
+        }
+        page.addView(p);
     }
 
     private void hands() {

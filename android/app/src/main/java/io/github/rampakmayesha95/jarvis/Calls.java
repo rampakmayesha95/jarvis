@@ -28,6 +28,15 @@ final class Calls {
         return out;
     }
 
+    /** People with a phone number, for writing a message. */
+    static List<Person> numbers(Context c) {
+        List<Person> out = new ArrayList<>();
+        read(c, ContactsContract.CommonDataKinds.Phone.CONTENT_URI, new String[]{ContactsContract.Data.CONTACT_ID, ContactsContract.Data.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER}, null, null, false, out, new HashSet<>());
+        return out;
+    }
+
+    static Intent message(Person p, String text) { return new Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/" + p.number.replaceAll("\\D", "") + "?text=" + Uri.encode(text))).setPackage(WHATSAPP).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); }
+
     private static void read(Context c, Uri from, String[] cols, String where, String[] args, boolean direct, List<Person> out, Set<Long> seen) {
         try (Cursor q = c.getContentResolver().query(from, cols, where, args, null)) {
             while (q != null && q.moveToNext()) {

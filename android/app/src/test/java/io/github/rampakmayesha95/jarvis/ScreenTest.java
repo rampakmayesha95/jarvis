@@ -31,5 +31,6 @@ public class ScreenTest {
     }
 
     @Test @Config(qualifiers = "w1280dp-h800dp-land-mdpi") public void tabletWide() throws Exception { shot("apk-wide"); }
+    @Test @Config(qualifiers = "w800dp-h1280dp-port-mdpi") public void withMind() throws Exception { android.content.SharedPreferences b = Mind.box(org.robolectric.RuntimeEnvironment.getApplication()); b.edit().putString("key", "x").commit(); Mind.keep(b, java.util.Arrays.asList("Supervisor is Dr Lim")); shot("apk-mind"); }
     @Test @Config(qualifiers = "w800dp-h1280dp-port-mdpi") public void tabletTall() throws Exception { shot("apk-tall"); }
 }
