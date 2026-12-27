@@ -121,6 +121,10 @@ final class Command {
     boolean open() { return kind == Kind.TYPE || kind == Kind.SEARCH || kind == Kind.TOOL && !what.equals("music") || kind == Kind.UNKNOWN || kind == Kind.HELP || kind == Kind.TAKEOVER || kind == Kind.CALL || kind == Kind.VIDEO; }
     /** How a word sounds, roughly, so light and lite are the same. */
     private static String sound(String w) { return w.replace("ght", "t").replace("ph", "f").replace("ck", "k").replaceAll("(.)\\1", "$1").replaceAll("(?<=..)e$", ""); }
+    private static final java.util.regex.Pattern START = java.util.regex.Pattern.compile("(please |can you |could you |tolong )?(text|message|tell|reply|send|call|video call|open|close|play|pause|stop|skip|scroll|go|search|find|look|show|turn|set|remind|wake|take|type|write|delete|rename|refresh|tap|press|what|who|when|where|why|how|is|are|kirim|bilang|balas|telepon|buka|tutup|putar|cari|hapus|ketik|tulis|geser|apa|siapa|kapan|gimana)( .*)?");
+    /** How much a guess at your words sounds like something you would say to Jarvis. */
+    static double sense(String s) { String p = plain(s); return (START.matcher(p).matches() ? 1.5 : 0) + (parse(s).kind != Kind.UNKNOWN ? 1 : 0) - (p.matches("([a-z] ){2,}.*") ? 1 : 0); }
+
     /** Whether any word of a name was in what you said, also when it was heard a little wrong. */
     static boolean mentions(String said, String name) {
         for (String w : plain(name).split(" ")) if (w.length() > 1) for (String x : plain(said).split(" ")) if (x.equals(w) || near(x, w)) return true;

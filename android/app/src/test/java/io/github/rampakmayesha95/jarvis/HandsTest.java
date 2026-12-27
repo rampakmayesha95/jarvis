@@ -60,6 +60,17 @@ public class HandsTest {
         for (Rect s : h.swipes) assertTrue("swipes only on the main page", s.top >= 210);
     }
 
+    /** WhatsApp on a tablet: sliding tabs hold the chat list, next to an empty chat. */
+    @Test public void scrollsTheChatsAndNotTheTabs() {
+        for (String kind : new String[]{"androidx.viewpager.widget.ViewPager", "android.view.ViewGroup"}) {
+            h.root = node(null, "", 0, 0, 2000, 1250, false); AccessibilityNodeInfo tabs = node(h.root, "", 130, 40, 800, 1170, true), chats = node(tabs, "", 130, 300, 800, 1170, true), row = node(chats, "Study group", 150, 900, 780, 1000, false);
+            tabs.setClassName(kind); List<String> did = new ArrayList<>();
+            shadowOf(tabs).setOnPerformActionListener((a, b) -> { did.add("changed tab"); row.setText("Updates"); return true; });
+            shadowOf(chats).setOnPerformActionListener((a, b) -> { did.add("chats"); row.setBoundsInScreen(new Rect(150, 400, 780, 500)); return true; });
+            go("scroll down", 900); assertTrue(result); assertEquals(kind, java.util.Arrays.asList("chats"), did);
+        }
+    }
+
     @Test public void allTheWayDownKeepsGoing() {
         h.root = node(null, "", 0, 0, 2000, 1250, false); AccessibilityNodeInfo big = node(h.root, "", 0, 40, 2000, 1170, true), item = node(big, "Video", 0, 1000, 1980, 1100, false); int[] n = {0};
         shadowOf(big).setOnPerformActionListener((a, b) -> { if (n[0] == 7) return false; n[0]++; item.setBoundsInScreen(new Rect(0, 1000 - 100 * n[0], 1980, 1100 - 100 * n[0])); return true; });

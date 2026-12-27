@@ -227,14 +227,14 @@ public class JarvisService extends Service {
         if (speech != null) speech.destroy();
         speech = SpeechRecognizer.createSpeechRecognizer(this);
         speech.setRecognitionListener(new RecognitionListener() {
-            @Override public void onReadyForSpeech(Bundle b) { if (mine == turn && sub != null) sub.setText("Listening"); }
+            @Override public void onReadyForSpeech(Bundle b) { if (mine == turn && sub != null) sub.setText(Hands.on != null && Mind.box(JarvisService.this).getBoolean("takeover", false) ? "Listening, takeover is on" : "Listening"); }
             @Override public void onBeginningOfSpeech() { }
             @Override public void onRmsChanged(float db) { if (mine == turn && core != null) core.level((db + 2) / 12); }
             @Override public void onBufferReceived(byte[] b) { }
             @Override public void onEndOfSpeech() { if (mine == turn && core != null) core.mode(CoreView.THINK); }
             @Override public void onPartialResults(Bundle b) { if (mine == turn) { String s = first(b); if (!s.isEmpty() && line != null) line.setText((part + " " + s).trim()); early(s, mine); } }
             @Override public void onEvent(int t, Bundle b) { }
-            @Override public void onResults(Bundle b) { if (mine != turn) return; turn++; String s = first(b); if (!s.isEmpty()) gather(s); else if (!part.isEmpty()) { if (SystemClock.elapsedRealtime() < until) again(); else finish(); } else if (SystemClock.elapsedRealtime() < until) again(); else missed(); }
+            @Override public void onResults(Bundle b) { if (mine != turn) return; turn++; String s = best(b); if (!s.isEmpty()) gather(s); else if (!part.isEmpty()) { if (SystemClock.elapsedRealtime() < until) again(); else finish(); } else if (SystemClock.elapsedRealtime() < until) again(); else missed(); }
             @Override public void onError(int e) { if (mine != turn) return; turn++;
                 boolean quiet = e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT, net = e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT || e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS;
                 if (!part.isEmpty() && (net || SystemClock.elapsedRealtime() >= until)) { finish(); return; }
@@ -242,7 +242,7 @@ public class JarvisService extends Service {
                 Log.add(quiet ? "Nobody spoke" : "Speech error " + e);
                 if (quiet) missed(); else say(e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ? "I need internet to understand words." : "The speech service had a problem.", JarvisService.this::rest); }
         });
-        speech.startListening(languages(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName())));
+        speech.startListening(languages(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName())));
     }
 
     private String soFar = "", part = "";
@@ -289,6 +289,18 @@ public class JarvisService extends Service {
     }
 
     private static String first(Bundle b) { ArrayList<String> l = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); return l == null || l.isEmpty() ? "" : l.get(0).trim(); }
+
+    /** Android offers a few guesses at what you said. This takes the one that makes sense here. Names on the screen are only compared on the tablet. */
+    private String best(Bundle b) {
+        ArrayList<String> l = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        if (l == null || l.isEmpty()) return "";
+        String top = l.get(0).trim();
+        if (l.size() == 1 || pending != null) return top;
+        String win = top; double high = -9;
+        for (int i = 0; i < l.size() && i < 5; i++) { String s = l.get(i).trim(); if (s.isEmpty()) continue; double v = Command.sense(s) - i * .5 + (Hands.on != null && Hands.on.speaksOf(s) ? 1.5 : 0); if (v > high) { high = v; win = s; } }
+        if (!win.equals(top)) Log.add("Heard \"" + top + "\", took \"" + win + "\"");
+        return win;
+    }
 
     private void missed() {
         if (follow && pending == null) { rest(); return; }
@@ -474,7 +486,7 @@ public class JarvisService extends Service {
         if (Hands.on == null) { say(BuildConfig.HANDS ? "Turn on Jarvis hands in the app first." : "This version can't use the screen.", this::more); return; }
         if (!Mind.ready(this)) { say("Add my Gemini key in the app first.", this::more); return; }
         if (!Mind.box(this).getBoolean("takeover", false)) { ask("For that, I need to send pictures of your screen, and what's written on it, to Gemini. Google may use it to improve its products. Is that okay, from now on?", () -> { Mind.box(this).edit().putBoolean("takeover", true).apply(); Log.add("Takeover is on"); takeOver(work); }); return; }
-        if (work.isEmpty()) say("What should I do, boss?", this::more); else think("Do this on the screen: " + work);
+        if (work.isEmpty()) { show("Yes, boss?", ""); hearWords(); } else think("Do this on the screen: " + work);
     }
 
     /** Shows what it is doing, and keeps an ear open so you can cut in. */
@@ -722,7 +734,10 @@ public class JarvisService extends Service {
         if (name.equals("whatsapp_call") && see && !known(a.optString("name"), a.optBoolean("video"))) { d.accept("Nobody called that is in the contacts, so it may be a group. Open that chat in WhatsApp on the screen, then tap the call button at the top."); return; }
         if (name.equals("whatsapp_message") && (a.optString("text").trim().isEmpty() || Command.plain(a.optString("text")).equals(Command.plain(a.optString("name"))))) { // the name again is not a message
             try { a.put("text", ""); } catch (org.json.JSONException ignored) { }
-            String t = use(name, a); d.accept(t.startsWith("The chat with") ? "\u0002What should I say to " + a.optString("name") + ", boss?" : t); return;
+            String t = use(name, a), who = a.optString("name"), what = "\u0002What should I say to " + who + ", boss?";
+            if (h == null || t.startsWith("The chat with") || t.startsWith("More than one")) { d.accept(t.startsWith("The chat with") ? what : t); return; }
+            acting = true; doing("Finding " + who); // not in the contacts, or contacts are off: find the chat in WhatsApp itself, like you would
+            chat(mine, who, () -> d.accept(what), () -> show.accept("There is no chat called " + who + " in WhatsApp, also after searching. If a name on the screen sounds like it, call whatsapp_message again with that exact name. Otherwise say so.")); return;
         }
         if (name.equals("whatsapp_message") && h != null) {
             String who = a.optString("name"), text = a.optString("text");
@@ -926,6 +941,7 @@ public class JarvisService extends Service {
         if (left == null) return;
         boolean asking = pending != null, working = job != 0 || afterSpeaking != null, can = BuildConfig.HANDS && Hands.on != null;
         left.setText(asking ? "Yes" : working ? "Talk" : "Take over");
+        can &= !Mind.box(this).getBoolean("takeover", false); // it is on already, so there is nothing to press
         left.setVisibility(asking || working || can ? android.view.View.VISIBLE : android.view.View.GONE);
         left.setOnClickListener(v -> { if (asking) answer(true); else if (working) interrupt(); else { turn++; if (speech != null) speech.cancel(); takeOver(""); } });
         right.setText(asking ? "No" : "Stop");

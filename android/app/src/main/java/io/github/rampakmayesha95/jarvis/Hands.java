@@ -146,8 +146,16 @@ public class Hands extends AccessibilityService {
         boolean side = a.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT) || a.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT);
         boolean tall = a.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP) || a.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN);
         if (side != tall) return side ? true : null;
+        if (String.valueOf(n.getClassName()).matches("(?i).*(pager|horizontal|carousel|tablayout|gallery).*")) return true; // tabs you slide between, such as Chats and Updates
         Rect r = box(n);
         return r.width() > 2.5 * r.height() && r.height() < 200 * getResources().getDisplayMetrics().density ? true : null;
+    }
+
+    /** Whether what you said has a name in it that is on the screen now. */
+    boolean speaksOf(String said) {
+        String[] w = Command.plain(said).split(" ");
+        for (AccessibilityNodeInfo n : all()) { String t = Command.plain(label(n)); if (t.isEmpty() || t.length() > 40) continue; for (String x : t.split(" ")) if (x.length() >= 4) for (String y : w) if (y.length() >= 4 && Command.near(x, y)) return true; }
+        return false;
     }
 
     /** Everything that can scroll that way, best guess first: the one you named, then the one you were just using, then the big one in the middle. */
@@ -159,9 +167,13 @@ public class Hands extends AccessibilityService {
         Rect whole = box(r);
         java.util.Map<AccessibilityNodeInfo, Double> s = new java.util.IdentityHashMap<>();
         for (AccessibilityNodeInfo n : l) s.put(n, score(n, whole, where));
+        // a page that merely holds the real list, such as sliding tabs without a clear name, comes after what is inside it
+        for (AccessibilityNodeInfo out : l) for (AccessibilityNodeInfo in : l) if (in != out && inside(in, out) && area(in) * 10 >= area(out) * 3 && s.get(in) <= s.get(out)) s.put(in, s.get(out) + .01);
         l.sort((x, y) -> Double.compare(s.get(y), s.get(x)));
         return l.size() > 4 ? new ArrayList<>(l.subList(0, 4)) : l;
     }
+
+    private static boolean inside(AccessibilityNodeInfo in, AccessibilityNodeInfo out) { for (AccessibilityNodeInfo x = in.getParent(); x != null; x = x.getParent()) if (x.equals(out)) return true; return false; }
 
     private double score(AccessibilityNodeInfo n, Rect whole, String where) {
         Rect b = box(n);

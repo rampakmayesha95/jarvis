@@ -235,6 +235,19 @@ public class TakeoverTest {
         answers.add(part("{\"text\":\"Halo.\"}")); c.get().heard("aku mau belajar apa dulu ya"); until(() -> asked.size() == 2); assertTrue(asked.get(1).contains("(Answer in Indonesian.)"));
     }
 
+    @Test public void findsTheChatWithoutContacts() throws Exception {
+        shadowOf(app).denyPermissions(android.Manifest.permission.READ_CONTACTS); Mind.box(app).edit().putBoolean("takeover", true).commit();
+        answers.add(call("whatsapp_message", "\"name\":\"Bagus\"")); did.clear(); c.get().heard("text bagus"); // heard a little wrong
+        until(() -> Log.all().contains("What should I say to Bagus, boss?")); assertTrue(did.toString(), did.contains("tap bagas sunday football") || did.contains("tap ")); assertFalse(Log.all().contains("not allowed"));
+    }
+
+    @Test public void takesTheGuessThatMakesSense() {
+        ears(); android.os.Bundle b = new android.os.Bundle(); b.putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, new ArrayList<>(Arrays.asList("x b ag us", "next bagus", "text bagas")));
+        ear().triggerOnResults(b); pass(3000); assertTrue(Log.all(), Log.all().contains("You said: text bagas"));
+    }
+
+    @Test public void takeOverAgainJustListens() { ears(); Mind.box(app).edit().putBoolean("takeover", true).commit(); c.get().heard("take over"); pass(500); assertFalse(Log.all(), Log.all().contains("What should I do")); assertFalse(c.get().working()); }
+
     @Test public void noMeansItIsNotDone() throws Exception {
         Mind.box(app).edit().putBoolean("takeover", true).commit(); answers.add(call("tap", "\"number\":" + number("Send"))); answers.add(part("{\"text\":\"Okay, left it.\"}"));
         did.clear(); c.get().heard("reply to them for me with that"); until(() -> Log.all().contains("Tap Send. Okay?")); c.get().answer(false); until(() -> Log.all().contains("Okay, left it.")); assertTrue(did.isEmpty());
