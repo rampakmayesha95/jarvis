@@ -220,7 +220,7 @@ public class JarvisService extends Service {
         if (c.kind == Command.Kind.OPEN) { open(c.what); return; }
         if (c.kind == Command.Kind.CALL || c.kind == Command.Kind.VIDEO) { call(c.what, c.kind == Command.Kind.VIDEO); return; }
         Hands h = Hands.on;
-        if (h == null) { say("Turn on Jarvis hands first, so I can see the screen.", this::rest); return; }
+        if (h == null) { say(BuildConfig.HANDS ? "Turn on Jarvis hands first, so I can see the screen." : "This version can't see the screen.", this::rest); return; }
         switch (c.kind) {
             case BACK: h.performGlobalAction(Hands.GLOBAL_ACTION_BACK); say("Done.", this::rest); return;
             case HOME: h.performGlobalAction(Hands.GLOBAL_ACTION_HOME); say("Done.", this::rest); return;

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same app without screen control, for tablets where Google Play Protect blocks that permission. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application android:label="Jarvis lite" tools:replace="android:label">
+        <service android:name="io.github.rampakmayesha95.jarvis.Hands" tools:node="remove" />
+    </application>
+</manifest>

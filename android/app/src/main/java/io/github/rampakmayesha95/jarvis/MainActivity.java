@@ -53,7 +53,7 @@ public class MainActivity extends Activity {
         LinearLayout t = new LinearLayout(this);
         t.setOrientation(LinearLayout.VERTICAL);
         t.setPadding(Look.dp(this, 16), 0, 0, 0);
-        t.addView(set(Look.text(this, 22, Look.INK), "Jarvis test")); t.addView(set(Look.text(this, 14, Look.SOFT), "Checks what works on this tablet"));
+        t.addView(set(Look.text(this, 22, Look.INK), "Jarvis test")); t.addView(set(Look.text(this, 14, Look.SOFT), BuildConfig.HANDS ? "Checks what works on this tablet" : "Without screen control"));
         top.addView(t);
         page.addView(top);
 
@@ -63,7 +63,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) row("Notifications", "Shows when it is listening, with a button to turn it off", has(Manifest.permission.POST_NOTIFICATIONS), () -> requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 2));
         row("Show over other apps", "Lets the core appear, and lets Jarvis open apps for you", over, () -> startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))));
         row("Contacts", "To find who you want to call. Names stay on this tablet", has(Manifest.permission.READ_CONTACTS), () -> requestPermissions(new String[]{Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE}, 3));
-        row("Jarvis hands", "To see the screen and tap", Hands.on != null, this::hands);
+        if (BuildConfig.HANDS) row("Jarvis hands", "To see the screen and tap", Hands.on != null, this::hands);
 
         head("Try it");
         boolean on = JarvisService.on != null;
@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
         TextView tips = Look.text(this, 15, Look.INK);
         tips.setLineSpacing(0, 1.35f);
         tips.setPadding(0, Look.dp(this, 14), 0, Look.dp(this, 12));
-        tips.setText("\u201cHey Jarvis\u201d, then:\n\u201cOpen YouTube\u201d\n\u201cWhat's on my screen?\u201d\n\u201cScroll down\u201d\n\u201cTap search\u201d\n\u201cCall (name) on WhatsApp\u201d, then \u201cyes\u201d or \u201cno\u201d");
+        tips.setText("\u201cHey Jarvis\u201d, then:\n\u201cOpen YouTube\u201d\n" + (BuildConfig.HANDS ? "\u201cWhat's on my screen?\u201d\n\u201cScroll down\u201d\n\u201cTap search\u201d\n" : "") + "\u201cCall (name) on WhatsApp\u201d, then \u201cyes\u201d or \u201cno\u201d");
         page.addView(tips);
         LinearLayout web = new LinearLayout(this);
         add(web, "Open my Jarvis", false, this::jarvis);
@@ -111,7 +111,7 @@ public class MainActivity extends Activity {
         ActivityManager.MemoryInfo m = new ActivityManager.MemoryInfo();
         getSystemService(ActivityManager.class).getMemoryInfo(m);
         String w; try { w = getPackageManager().getPackageInfo(Calls.WHATSAPP, 0).versionName; } catch (PackageManager.NameNotFoundException e) { w = "not installed"; }
-        return "Jarvis test 0.1\n" + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + "\nRAM: " + Math.round(m.totalMem / 1e9) + " GB, chip: " + (Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : Build.HARDWARE)
+        return "Jarvis " + (BuildConfig.HANDS ? "test" : "lite") + " " + BuildConfig.VERSION_NAME + "\n" + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + "\nRAM: " + Math.round(m.totalMem / 1e9) + " GB, chip: " + (Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : Build.HARDWARE)
             + "\nSpeech service: " + (SpeechRecognizer.isRecognitionAvailable(this) ? "yes" : "no") + (Build.VERSION.SDK_INT >= 31 ? ", offline: " + (SpeechRecognizer.isOnDeviceRecognitionAvailable(this) ? "yes" : "no") : "") + "\nWhatsApp: " + w
             + "\nMicrophone " + has(Manifest.permission.RECORD_AUDIO) + ", over apps " + Settings.canDrawOverlays(this) + ", contacts " + has(Manifest.permission.READ_CONTACTS) + ", hands " + (Hands.on != null) + "\n\n" + Log.all();
     }

@@ -10,6 +10,12 @@ android {
         versionName '0.1 test'
         ndk { abiFilters 'arm64-v8a' }
     }
+    buildFeatures { buildConfig true }
+    flavorDimensions = ['kind']
+    productFlavors {
+        full { dimension 'kind'; buildConfigField 'boolean', 'HANDS', 'true' }
+        lite { dimension 'kind'; applicationIdSuffix '.lite'; buildConfigField 'boolean', 'HANDS', 'false' }
+    }
     // The signing key is never kept in this repo.
     signingConfigs { release { if (System.getenv('JARVIS_KEY')) { storeFile file(System.getenv('JARVIS_KEY')); storePassword System.getenv('JARVIS_KEY_PASS'); keyAlias 'jarvis'; keyPassword System.getenv('JARVIS_KEY_PASS') } } }
     buildTypes { release { minifyEnabled false; if (System.getenv('JARVIS_KEY')) signingConfig signingConfigs.release } }
