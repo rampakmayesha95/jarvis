@@ -296,6 +296,9 @@ public class JarvisService extends Service {
         say(pending != null ? "I didn't hear a yes, so I won't do it." : "I didn't catch that.", this::rest);
     }
 
+    boolean asking() { return pending != null; }
+    boolean working() { return job != 0 || queued > 0 || pending != null; }
+
     /** A yes or no, spoken or tapped. */
     void answer(boolean yes) {
         Runnable go = pending, no = refused;
@@ -328,7 +331,7 @@ public class JarvisService extends Service {
 
     /* ---------- steps done right here, without Gemini ---------- */
 
-    private static boolean local(List<Command> l) { Command.Kind k = l.get(0).kind; return l.size() > 1 || k == Command.Kind.TYPE || k == Command.Kind.SEARCH || k == Command.Kind.TAP || k == Command.Kind.HOLD || k == Command.Kind.OPEN; }
+    private static boolean local(List<Command> l) { Command.Kind k = l.get(0).kind; return l.size() > 1 || k == Command.Kind.TYPE || k == Command.Kind.SEARCH || k == Command.Kind.TAP || k == Command.Kind.HOLD || k == Command.Kind.OPEN || k == Command.Kind.REFRESH; }
 
     /** The app you mean, or nothing. An exact name is needed when something on the screen fits too. */
     private ResolveInfo app(String what) {
@@ -362,6 +365,9 @@ public class JarvisService extends Service {
         return h.performGlobalAction(what.equals("recent_apps") ? Hands.GLOBAL_ACTION_RECENTS : what.equals("notifications") ? Hands.GLOBAL_ACTION_NOTIFICATIONS : what.equals("quick_settings") ? Hands.GLOBAL_ACTION_QUICK_SETTINGS : Hands.GLOBAL_ACTION_LOCK_SCREEN);
     }
 
+    private int wiped, doubted;
+    private int jobSteps; private final List<String> steps = new ArrayList<>();
+
     private boolean doable(List<Command> l) {
         for (int i = 0; i < l.size(); i++) { Command.Kind k = l.get(i).kind; boolean later = i > 0 && (k == Command.Kind.OPEN || k == Command.Kind.TAP); if (!later && !quick(l.get(i)) || i < l.size() - 1 && (k == Command.Kind.CALL || k == Command.Kind.VIDEO || k == Command.Kind.READ || k == Command.Kind.MORE || k == Command.Kind.STOP)) return false; }
         return Hands.on != null && !getSystemService(KeyguardManager.class).isKeyguardLocked() && Settings.canDrawOverlays(this);
@@ -387,6 +393,7 @@ public class JarvisService extends Service {
             }
             case BACK: h.performGlobalAction(Hands.GLOBAL_ACTION_BACK); next.run(); return;
             case HOME: h.performGlobalAction(Hands.GLOBAL_ACTION_HOME); next.run(); return;
+            case REFRESH: doing("Refreshing"); h.refresh(floor(), ok -> { if (ok) next.run(); else stuck(said, i, "This page has nothing to refresh."); }); return;
             case DOWN: case UP: case LEFT: case RIGHT: doing("Scrolling"); h.scroll(Hands.Way.valueOf(c.kind.name()), c.what, c.allTheWay, floor(), ok -> { if (ok) next.run(); else stuck(said, i, "It won't scroll that way."); }); return;
             case TYPE: doing("Typing"); h.type(c.what, c.field, bad -> { if (mine != job) return; Log.add("Typing: " + (bad.isEmpty() ? "worked" : bad)); if (bad.isEmpty()) next.run(); else stuck(said, i, bad); }); return;
             case TAP: case HOLD: touch(l, i, said, mine, next); return;
@@ -415,6 +422,31 @@ public class JarvisService extends Service {
             Runnable go = () -> { if (mine != job) return; n.refresh(); boolean ok = h.app().equals(app) && (hold ? h.hold(n) : h.tap(n)); Log.add("Tap: " + (ok ? "worked" : "failed")); if (ok) next.run(); else stuck(said, i, "That tap didn't work."); };
             if (!hold && !n.isEditable() && (Command.risky(name) || Command.risky(c.what) || Command.careful(app))) ask("Tap " + (name.isEmpty() ? c.what : name) + ". Okay?", go); else go.run();
         }, mine);
+    }
+
+    /** Opens a WhatsApp chat by the name on the screen. This also finds groups, and people who aren't in the contacts. */
+    private void chat(int mine, String who, Runnable then, Runnable failed) {
+        Hands h = Hands.on;
+        ResolveInfo x = app("WhatsApp");
+        if (h == null || x == null) { failed.run(); return; }
+        Runnable look = () -> { if (h.chatOpen(who)) { then.run(); return; } seek(who, 2, n -> {
+            if (n != null && !n.isEditable()) { h.tap(n); h.settle(then); return; }
+            AccessibilityNodeInfo f = h.field("search"), o = f == null || !Hands.named(f, "search") ? h.door("search") : f;
+            if (o == null) { failed.run(); return; }
+            h.tap(o);
+            ui.postDelayed(() -> { if (mine != job) return; h.retype(who, "search", bad -> { if (mine != job) return; if (!bad.isEmpty()) { failed.run(); return; } h.settle(() -> seek(who, 2, m -> { if (m == null || m.isEditable()) h.retype("", "search", none -> h.settle(failed)); else { h.tap(m); h.settle(then); } }, mine)); }); }, 500);
+        }, mine); };
+        if (h.app().equals(Calls.WHATSAPP)) { look.run(); return; }
+        if (!start(launch(x))) { failed.run(); return; }
+        arrive(Calls.WHATSAPP, 0, () -> h.settle(look), failed, mine);
+    }
+    private void send(int mine, String who, String text, java.util.function.Consumer<String> d, java.util.function.Consumer<String> show) {
+        if (mine != job) return;
+        ask("Send " + (text.length() > 90 ? "it" : "\u201c" + text + "\u201d") + " to " + who + "?", () -> {
+            if (mine != job || Hands.on == null) return;
+            boolean ok = Hands.on.tap(Hands.on.target("send", true)); Log.add("Send: " + (ok ? "tapped" : "no button"));
+            show.accept(ok ? "Sent. That message is finished, so don't write it again." : "The message is written, but I couldn't find the send button.");
+        }, () -> { if (mine == job) d.accept("\u0002Okay, not sent. It's still written there."); });
     }
 
     /** Waits until an app is really in front. */
@@ -466,8 +498,8 @@ public class JarvisService extends Service {
         looked = c.kind == Command.Kind.READ || c.kind == Command.Kind.MORE;
         if (h == null) { say(BuildConfig.HANDS ? "Turn on Jarvis hands first, so I can see the screen." : "This version can't see the screen.", this::more); return; }
         switch (c.kind) {
-            case BACK: h.performGlobalAction(Hands.GLOBAL_ACTION_BACK); say("Done.", this::more); return;
-            case HOME: h.performGlobalAction(Hands.GLOBAL_ACTION_HOME); say("Done.", this::more); return;
+            case BACK: h.performGlobalAction(Hands.GLOBAL_ACTION_BACK); more(); return;
+            case HOME: h.performGlobalAction(Hands.GLOBAL_ACTION_HOME); more(); return;
             default:
         }
         if (h.screen() == null) { say("I stay out of this app.", this::more); return; }
@@ -589,6 +621,14 @@ public class JarvisService extends Service {
     /** After an answer, keep listening for a moment so you can just carry on talking. */
     private void more() { job = 0; acting = false; follow = true; if (getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL) { rest(); return; } if (sub != null) sub.setText("Your turn"); hearWords(); }
 
+    /** Tells Gemini which words you said are people you know, so "text my friend Test" isn't a riddle. Only names you just said yourself leave the tablet. */
+    private String named(String said) {
+        if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return "";
+        java.util.LinkedHashSet<String> l = new java.util.LinkedHashSet<>(); String s = " " + Command.plain(said) + " ";
+        try { for (Calls.Person p : Calls.numbers(this)) { String n = Command.plain(p.name); if (n.length() > 1 && s.contains(" " + n + " ") && l.size() < 4) l.add(p.name); } } catch (RuntimeException e) { return ""; }
+        return l.isEmpty() ? "" : "\n(In their contacts: " + String.join(", ", l) + ".)";
+    }
+
     /** Never leaves you waiting: when nothing at all happens for a while, it says so and listens again. */
     private void watch(int mine) {
         ui.postDelayed(() -> {
@@ -611,6 +651,7 @@ public class JarvisService extends Service {
         life = SystemClock.elapsedRealtime();
         boolean canSee = mind.screen && Hands.on.screen() != null, about = said.matches("(?is).*\\b(this|these|here|screen|see|look|page|picture|photo|video|ini|layar|gambar|lihat|halaman)\\b.*"), question = said.matches("(?is)(what|who|why|how|when|where|which|is|are|do (you|i|we|they)|does|did|should|explain|tell|teach|apa|siapa|kenapa|gimana|bagaimana|kapan|di ?mana|jelaskan)\\b.*");
         String where = canSee ? "\n(They are in " + appName(Hands.on.app()) + " now.)" : "", screen = canSee && (about || !question) ? "\n" + Hands.on.look() : ""; // saves Gemini from having to ask for it
+        String people = named(said);
         java.util.concurrent.CompletableFuture<String> eyes = new java.util.concurrent.CompletableFuture<>();
         mind.picture = "";
         if (screen.isEmpty()) eyes.complete(""); else Hands.on.see(eyes::complete);
@@ -629,7 +670,7 @@ public class JarvisService extends Service {
                 String seen = eyes.get(5, TimeUnit.SECONDS);
                 if (mine != job) return;
                 mind.picture = seen;
-                boolean carryOn = mind.think(said + where + screen, t -> ui.post(() -> {
+                boolean carryOn = mind.think(said + people + (Voices.indonesian(said) ? "\n(Answer in Indonesian.)" : "\n(Answer in English.)") + where + screen, t -> ui.post(() -> {
                     if (mine != job) return;
                     life = SystemClock.elapsedRealtime();
                     if (!spoke[0]) { spoke[0] = true; Log.add("Thought for " + (System.currentTimeMillis() - began) / 100 / 10.0 + " s"); }
@@ -659,6 +700,9 @@ public class JarvisService extends Service {
     private String onScreen(int mine, String name, JSONObject args) {
         java.util.concurrent.CompletableFuture<String> r = new java.util.concurrent.CompletableFuture<>();
         waiting = r;
+        String step = name + args; if (jobSteps != mine) { jobSteps = mine; steps.clear(); }
+        int same = java.util.Collections.frequency(steps, step); steps.add(step);
+        if (same >= 2 && !name.equals("look")) { Log.add("Going in circles: " + name); return "You already did exactly this " + same + " times and it isn't getting you there. Do something different, or tell them plainly what is in the way."; }
         ui.post(() -> { if (mine != job) { r.complete("Stopped"); return; } life = SystemClock.elapsedRealtime(); try { onScreen(mine, name, args, a -> { life = SystemClock.elapsedRealtime(); r.complete(a); }); } catch (RuntimeException e) { Log.add("Tool failed: " + name + " " + e); r.complete("That failed."); } });
         try { return r.get(120, TimeUnit.SECONDS); } catch (Exception e) { return "That failed."; } finally { waiting = null; }
     }
@@ -672,11 +716,32 @@ public class JarvisService extends Service {
         if (name.equals("move_screen")) {
             String w = a.optString("action"); acting = true;
             if (w.startsWith("scroll")) { doing("Scrolling"); h.scroll(Hands.Way.valueOf(w.substring(7).toUpperCase(Locale.ROOT)), a.optString("where"), a.optBoolean("all_the_way"), floor(), ok -> show.accept(ok ? "Scrolled." : "Nothing moved. It may be at the end.")); return; }
+            if (w.equals("refresh")) { doing("Refreshing"); h.refresh(floor(), ok -> show.accept(ok ? "Refreshed." : "This page has nothing to refresh.")); return; }
             show.accept(h.performGlobalAction(w.equals("home") ? Hands.GLOBAL_ACTION_HOME : Hands.GLOBAL_ACTION_BACK) ? "Done." : "Android refused."); return;
+        }
+        if (name.equals("whatsapp_call") && see && !known(a.optString("name"), a.optBoolean("video"))) { d.accept("Nobody called that is in the contacts, so it may be a group. Open that chat in WhatsApp on the screen, then tap the call button at the top."); return; }
+        if (name.equals("whatsapp_message") && (a.optString("text").trim().isEmpty() || Command.plain(a.optString("text")).equals(Command.plain(a.optString("name"))))) { // the name again is not a message
+            try { a.put("text", ""); } catch (org.json.JSONException ignored) { }
+            String t = use(name, a); d.accept(t.startsWith("The chat with") ? "\u0002What should I say to " + a.optString("name") + ", boss?" : t); return;
+        }
+        if (name.equals("whatsapp_message") && h != null) {
+            String who = a.optString("name"), text = a.optString("text");
+            if (doubted != mine && h.inChat() && !h.chatOpen(who) && !Command.mentions(lastSaid, who)) { // they named nobody, so it is probably for the chat they are looking at
+                doubted = mine; Log.add("Checking who it is for");
+                show.accept("Stop. A different chat is open, and they didn't say " + who + ". If they named nobody, it is for the chat that is open: call whatsapp_message again with the name at the top of that chat. Only use " + who + " if that is who they meant, such as mum for Ibu."); return;
+            }
+            String t = use(name, a);
+            acting = true; doing("Writing to " + who);
+            Runnable failed = () -> show.accept("I couldn't find a chat called " + who + " that way. If you can see the right chat, call whatsapp_message again with the exact name on the screen.");
+            if (t.startsWith("The chat with")) arrive(Calls.WHATSAPP, 0, () -> h.settle(() -> send(mine, who, text, d, show)), failed, mine);
+            else if (t.startsWith("More than one")) d.accept(t);
+            else chat(mine, who, () -> { if (h.put(h.field("message"), text, true)) h.settle(() -> send(mine, who, text, d, show)); else show.accept("The chat is open, but the message box did not take the text."); }, failed);
+            return;
         }
         if (name.equals("device")) { boolean ok = device(a.optString("action")); ui.postDelayed(() -> d.accept(ok ? "Done." : "Android refused, or Jarvis hands is off."), 1600); return; }
         if (name.equals("open_app")) { doing("Opening " + a.optString("name")); String t = use(name, a); if (see && t.startsWith("Opened")) ui.postDelayed(() -> show.accept(t), 500); else d.accept(t); return; }
-        if (!name.matches("look|tap|tap_spot|hold|type|press_enter")) { d.accept(use(name, a)); return; }
+        if (see && name.matches("search|website|settings")) { doing("Opening " + (name.equals("settings") ? "settings" : "the page")); String t = use(name, a); ui.postDelayed(() -> show.accept(t), 700); return; }
+        if (!name.matches("look|tap|tap_spot|swipe|hold|type|press_enter")) { d.accept(use(name, a)); return; }
         if (!see) { d.accept("Takeover is off."); return; }
         if (getSystemService(KeyguardManager.class).isKeyguardLocked()) { d.accept("The tablet is locked. They need to unlock it first."); return; }
         if (h.screen() == null) { d.accept("Not allowed in this app. Stay out of it."); return; }
@@ -687,31 +752,36 @@ public class JarvisService extends Service {
                 AccessibilityNodeInfo n = h.number(a.optInt("number"));
                 if (n == null) { show.accept("That number is not there any more. Use this newer list."); return; }
                 String t = Hands.name(n), app = h.app(); acting = true; doing("Tapping " + (t.length() > 40 ? t.substring(0, 40) : t));
-                Runnable go = () -> { if (mine != job) return; doing("Working"); if (!h.app().equals(app) || !n.refresh()) { show.accept("The screen changed first, so nothing was tapped."); return; } boolean ok = h.tap(n); Log.add("Tap " + (ok ? "worked" : "failed")); show.accept(ok ? "Tapped." : "That tap did not work."); };
-                if (t.isEmpty() || Command.risky(t) || Command.careful(app)) ask("Tap " + (t.isEmpty() ? "a button with no name" : t.length() > 60 ? t.substring(0, 60) : t) + ". Okay?", go, no); else go.run();
+                Runnable go = () -> { if (mine != job) return; doing("Working"); if (!h.app().equals(app) || !n.refresh()) { show.accept("The screen changed first, so nothing was tapped."); return; } int boxes = h.boxes(); boolean ok = h.tap(n); Log.add("Tap " + (ok ? "worked" : "failed")); if (ok && Command.clean(t).matches(".*\\b(call|panggil|telepon)\\b.*") && !Command.clean(t).matches(".*\\b(calls|history|log)\\b.*")) { job = 0; d.accept(""); rest(); return; } // the call has started, so Jarvis gets out of the way
+                    if (ok && !n.isEditable()) { h.settle(() -> show.accept(h.boxes() > boxes ? "It opened a place to type. Fill it in if that is part of the job." : Command.risky(t) ? "It was tapped after their yes. Look whether one more step is needed to finish." : "Tapped.")); if (Command.wipes(t)) wiped = mine; return; } show.accept(!ok ? "That tap did not work." : Command.risky(t) ? "It was tapped after their yes. Look whether one more step is needed to finish." : "Tapped."); if (ok && Command.wipes(t)) wiped = mine; };
+                boolean sure = Command.wipes(t) && wiped == mine; // the second "Delete" of a delete you already said yes to
+                boolean needs = !sure && (t.isEmpty() || Command.risky(t) || Command.careful(app) && !Command.harmless(app));
+                if (needs) ask("Tap " + (t.isEmpty() ? "a button with no name" : t.length() > 60 ? t.substring(0, 60) : t) + ". Okay?", go, no); else go.run();
                 return;
             }
+            case "swipe": { android.graphics.Point p = h.spot(a.optInt("x1", -1), a.optInt("y1", -1)), q = h.spot(a.optInt("x2", -1), a.optInt("y2", -1)); acting = true; doing("Swiping"); if (p == null || q == null) { show.accept("There is no picture to point at."); return; } android.graphics.Path w = new android.graphics.Path(); w.moveTo(p.x, p.y); w.lineTo(q.x, q.y); show.accept(h.drag(w) ? "Swiped." : "That did not work."); return; }
             case "tap_spot": {
                 android.graphics.Point p = h.spot(a.optInt("x", -1), a.optInt("y", -1));
                 if (p == null) { show.accept("There is no picture to point at. Use the list."); return; }
-                String what = a.optString("what"), t = h.nameAt(p), app = h.app(); boolean hold = a.optBoolean("hold"); acting = true; doing((hold ? "Holding " : "Tapping ") + (what.length() > 40 ? what.substring(0, 40) : what));
+                String what = a.optString("what"), t = h.nameAt(p), app = h.app(); boolean hold = a.optBoolean("hold"), risky = Command.risky(what) || Command.risky(t); AccessibilityNodeInfo exact = hold || !risky ? null : h.target(what, true); acting = true; doing((hold ? "Holding " : "Tapping ") + (what.length() > 40 ? what.substring(0, 40) : what));
                 Runnable go = () -> {
                     if (mine != job) return; doing("Working");
                     if (!h.app().equals(app)) { show.accept("The screen changed first, so nothing was tapped."); return; }
+                    if (exact != null && exact.refresh()) { boolean ok = h.tap(exact); Log.add("Tap by name: " + (ok ? "worked" : "failed")); if (ok) { if (Command.wipes(what)) wiped = mine; show.accept("It was tapped after their yes. Look whether one more step is needed to finish."); return; } } // a button with a name is pressed exactly, not by a guess at where it is
                     LinearLayout w = panel; // step out of the way, so the tap lands on the app and not on the pop-up
                     boolean under = p.y >= floor() && w != null;
                     if (under) w.setVisibility(android.view.View.INVISIBLE);
-                    ui.postDelayed(() -> { boolean ok = mine == job && h.poke(p, hold); Log.add("Tap on the picture: " + (ok ? "sent" : "failed")); ui.postDelayed(() -> { if (under) w.setVisibility(android.view.View.VISIBLE); show.accept(ok ? "Tapped. Look at the new picture to see if it worked." : "That tap did not work."); }, hold ? 900 : 300); }, under ? 200 : 0);
+                    ui.postDelayed(() -> { boolean ok = mine == job && h.poke(p, hold); Log.add("Tap on the picture: " + (ok ? "sent" : "failed")); ui.postDelayed(() -> { if (under) w.setVisibility(android.view.View.VISIBLE); show.accept(ok ? (risky ? "It was tapped after their yes. " : "Tapped. ") + "Look at the new picture to see if it worked." : "That tap did not work."); }, hold ? 900 : 300); }, under ? 200 : 0);
                 };
-                if (what.isEmpty() || Command.risky(what) || Command.risky(t) || Command.careful(app)) ask("Tap " + (what.isEmpty() ? "a spot on the screen" : what.length() > 60 ? what.substring(0, 60) : what) + ". Okay?", go, no); else go.run();
+                if (what.isEmpty() || risky && !(wiped == mine && Command.wipes(what) && (t.isEmpty() || Command.wipes(t))) || Command.careful(app) && !Command.harmless(app)) ask("Tap " + (what.isEmpty() ? "a spot on the screen" : what.length() > 60 ? what.substring(0, 60) : what) + ". Okay?", go, no); else go.run();
                 return;
             }
             case "hold": { AccessibilityNodeInfo n = h.number(a.optInt("number")); acting = true; doing("Selecting"); show.accept(n == null ? "That number is not there any more. Use this newer list." : h.hold(n) ? "Held." : "That did not work."); return; }
             case "type": {
                 acting = true; doing("Typing");
                 if (Command.careful(h.app())) { d.accept("Not allowed to type here."); return; }
-                if (a.optInt("number") > 0) { show.accept(h.put(h.number(a.optInt("number")), a.optString("text"), a.optBoolean("replace")) ? "Typed." : "That box did not take it. Tap it first, or pick another."); return; }
-                h.type(a.optString("text"), "", bad -> show.accept(bad.isEmpty() ? "Typed." : bad)); return;
+                if (a.optInt("number") > 0) { show.accept(h.put(h.number(a.optInt("number")), a.optString("text"), a.optBoolean("replace")) ? typed(h) : "That box did not take it. Tap it first, or pick another."); return; }
+                h.type(a.optString("text"), "", bad -> show.accept(bad.isEmpty() ? typed(h) : bad)); return;
             }
             default: {
                 acting = true;
@@ -721,6 +791,16 @@ public class JarvisService extends Service {
                 if (about.matches("(?s).*(search|cari|url_bar|location_bar|address).*")) go.run(); else ask("Press enter here. Okay?", go, no);
             }
         }
+    }
+
+    /** A search box still needs its search pressed, so typing there is never the last step. */
+    private static String typed(Hands h) { AccessibilityNodeInfo f = h.field(""); return f != null && (Hands.label(f) + " " + f.getHintText() + " " + f.getViewIdResourceName()).toLowerCase(Locale.ROOT).matches("(?s).*(search|cari|address|url).*") ? "It is in the search box, but not searched yet. Press enter if they want results." : "It is typed, but nothing is sent or saved yet. Do the next step if there is one."; }
+
+    /** Whether a call can go straight to someone in the contacts. Without the permission, call() explains it. */
+    private boolean known(String who, boolean video) {
+        if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return true;
+        List<String> n = new ArrayList<>(); for (Calls.Person p : Calls.people(this, video)) n.add(p.name);
+        return !Command.match(Command.clean(who), n).isEmpty();
     }
 
     private String use(String name, JSONObject a) {
@@ -750,7 +830,7 @@ public class JarvisService extends Service {
                 if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return "Contacts are not allowed yet. They can turn it on in the Jarvis app.";
                 List<Calls.Person> l = Calls.numbers(this); List<String> n = new ArrayList<>(); for (Calls.Person p : l) n.add(p.name);
                 List<Integer> m = Command.match(a.optString("name"), n);
-                if (m.isEmpty()) return "Nobody with that name and a phone number is in the contacts.";
+                if (m.isEmpty()) return "Nobody with that name and a phone number is in the contacts. If you can use the screen, open WhatsApp and find the chat there.";
                 if (m.size() > 1) { List<String> s = new ArrayList<>(); for (int k : m) if (s.size() < 5) s.add(n.get(k)); return "More than one fits. Ask which: " + String.join(", ", s); }
                 return start(Calls.message(l.get(m.get(0)), a.optString("text"))) ? "The chat with " + n.get(m.get(0)) + " is open with the message written. It is not sent until they press send." : "Could not open WhatsApp.";
             }

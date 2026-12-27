@@ -60,6 +60,12 @@ public class HandsTest {
         for (Rect s : h.swipes) assertTrue("swipes only on the main page", s.top >= 210);
     }
 
+    @Test public void allTheWayDownKeepsGoing() {
+        h.root = node(null, "", 0, 0, 2000, 1250, false); AccessibilityNodeInfo big = node(h.root, "", 0, 40, 2000, 1170, true), item = node(big, "Video", 0, 1000, 1980, 1100, false); int[] n = {0};
+        shadowOf(big).setOnPerformActionListener((a, b) -> { if (n[0] == 7) return false; n[0]++; item.setBoundsInScreen(new Rect(0, 1000 - 100 * n[0], 1980, 1100 - 100 * n[0])); return true; });
+        go("scroll to the bottom", 1200); assertTrue(result); assertEquals("until it can't go further", 7, n[0]);
+    }
+
     @Test public void saysSoWhenNothingMoves() { h.root = node(null, "", 0, 0, 2000, 1250, false); node(node(h.root, "", 0, 0, 2000, 1170, true), "x", 0, 0, 50, 50, false); go(true, 830); assertFalse(result); }
 
     @Test public void staysOutOfBanks() { h.root = node(null, "", 0, 0, 2000, 1250, true); h.root.setPackageName("com.maybank2u.life"); go(true, 830); assertFalse(result); assertTrue(h.swipes.isEmpty()); }

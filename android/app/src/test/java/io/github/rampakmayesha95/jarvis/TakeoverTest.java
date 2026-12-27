@@ -116,18 +116,18 @@ public class TakeoverTest {
     /** Everyday commands. None may need Gemini, and each must do the right thing. */
     @Test public void everydayCommandsDoNotNeedGemini() {
         app("Spotify", "com.spotify.music"); app("Settings", "set"); app("YouTube Music", "ytm"); app("Chrome", "chrome");
-        String[][] all = {{"play Mr lover Man on spotify", "PLAY_FROM_SEARCH com.spotify.music .*mr lover man.*"}, {"play the box", "PLAY_FROM_SEARCH com.spotify.music.*the box.*"}, {"open spotify and play blinding lights", "PLAY_FROM_SEARCH com.spotify.music.*blinding lights.*"}, {"putar hindia di youtube music", "PLAY_FROM_SEARCH ytm.*hindia.*"}, {"play lofi on youtube", "youtube.com/results.*lofi"},
+        String[][] all = {{"play Mr lover Man on spotify", "PLAY_FROM_SEARCH com.spotify.music .*mr lover man.*"}, {"open spotify and play blinding lights", "PLAY_FROM_SEARCH com.spotify.music.*blinding lights.*"}, {"putar hindia di youtube music", "PLAY_FROM_SEARCH ytm.*hindia.*"}, {"play lofi on youtube", "youtube.com/results.*lofi"},
             {"set a timer for 10 minutes", "SET_TIMER.*600.*"}, {"five minute timer", "SET_TIMER.*300.*"}, {"half an hour timer", "SET_TIMER.*1800.*"}, {"set an alarm for 7:30 am", "SET_ALARM.*"}, {"pasang alarm jam 6 pagi", "SET_ALARM.*"}, {"search for SQL joins on youtube", "youtube.com/results.*sql%20joins"}, {"google best laptops for students", "google.com/search.*best%20laptops"}, {"navigate to KLCC", "maps.*klcc"},
-            {"open github.com", "https://github.com"}, {"open wifi settings", "WIFI_SETTINGS"}, {"turn on bluetooth", "BLUETOOTH_SETTINGS"}, {"open YouTube", "MAIN"}, {"buka youtube", "MAIN"}, {"can you open Chrome for me", "MAIN"}, {"launch settings", "MAIN"}};
+            {"open github.com", "https://github.com"}, {"open wifi settings", "WIFI_SETTINGS"}, {"open bluetooth settings", "BLUETOOTH_SETTINGS"}, {"open YouTube", "MAIN"}, {"buka youtube", "MAIN"}, {"can you open Chrome for me", "MAIN"}, {"launch settings", "MAIN"}};
         StringBuilder bad = new StringBuilder();
         for (String[] a : all) { opened(); hear(a[0]); String o = opened(); if (!java.util.regex.Pattern.compile(a[1]).matcher(o).find()) bad.append(a[0]).append(" -> ").append(o).append('\n'); c.get().cancel(); }
-        for (String w : new String[]{"screenshot this", "show my notifications", "recent apps", "go back", "go home", "volume up", "mute", "pause", "next song", "resume", "open quick settings", "tap communities", "press communities", "click on search", "find bagas", "type hello", "ketik halo semua", "bagas sunday football"}) { int n = asked.size(); hear(w); if (asked.size() > n) bad.append(w).append(" -> asked Gemini\n"); c.get().cancel(); }
+        for (String w : new String[]{"screenshot this", "show my notifications", "recent apps", "go back", "go home", "volume up", "mute", "pause", "next song", "resume", "open quick settings", "tap communities", "press communities", "click on search", "type hello", "ketik halo semua", "bagas sunday football"}) { int n = asked.size(); hear(w); if (asked.size() > n) bad.append(w).append(" -> asked Gemini\n"); c.get().cancel(); }
         assertEquals("", bad.toString()); assertTrue(asked.isEmpty());
     }
 
     /** Talk and harder jobs must go to Gemini, and must never be mistaken for a tap or a command. */
     @Test public void talkAndHarderJobsGoToGemini() throws Exception {
-        for (String w : new String[]{"what's the capital of France", "explain normalization to me", "play the first video", "play something relaxing", "type a message to my lecturer about the deadline", "delete all my screenshots", "I'm tired", "help me plan my week", "open the second chat from the top", "rename this file to report final", "summarise this page", "how do I search in WhatsApp", "should I send it", "reply to bagas saying I'm coming", "next week I have an exam", "make a new folder called uni"}) {
+        for (String w : new String[]{"what's the capital of France", "explain normalization to me", "play the first video", "play something relaxing", "type a message to my lecturer about the deadline", "delete all my screenshots", "I'm tired", "help me plan my week", "open the second chat from the top", "rename this file to report final", "summarise this page", "how do I search in WhatsApp", "should I send it", "reply to bagas saying I'm coming", "next week I have an exam", "make a new folder called uni", "turn on dark mode", "play the SQL one", "play the box"}) {
             int n = asked.size(); answers.add(part("{\"text\":\"ok\"}")); did.clear(); c.get().heard(w); until(() -> asked.size() > n); assertTrue(w + did, did.isEmpty()); pass(3000); Thread.sleep(30); pass(500);
         }
     }
@@ -203,6 +203,36 @@ public class TakeoverTest {
         assertTrue("the screen went along at once", asked.get(1).contains("jarvis-lite.apk")); assertFalse(did.contains("tap Delete"));
         c.get().heard("yes"); until(() -> Log.all().contains("Jarvis: Deleted it, boss."));
         assertTrue(did.toString(), did.contains("tap Delete") && did.get(0).startsWith("hold")); assertEquals("four questions in all", 4, asked.size());
+    }
+
+    @Test public void neverRepliesToSomeoneYouDidNotName() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); node(h.root, "Study Group", "", 1100, 60, 1500, 120, true);
+        answers.add(call("whatsapp_message", "\"name\":\"Bagas Sunday Football\",\"text\":\"sounds good\"")); answers.add(call("whatsapp_message", "\"name\":\"Study Group\",\"text\":\"sounds good\"")); answers.add(part("{\"text\":\"Left it.\"}"));
+        did.clear(); c.get().heard("reply sounds good"); until(() -> Log.all().contains("to Study Group?"));
+        assertTrue(asked.get(1).contains("A different chat is open")); assertFalse(Log.all(), Log.all().contains("to Bagas")); assertFalse(did.toString(), did.contains("tap bagas sunday football") || did.contains("tap Send"));
+        c.get().answer(false); pass(500); assertFalse(did.contains("tap Send"));
+    }
+
+    @Test public void aNameYouSaidIsNotDoubted() throws Exception {
+        assertTrue(Command.mentions("tell bagus I'm coming", "Bagas Sunday Football")); assertTrue(Command.mentions("text Rani hi", "Rani")); assertFalse(Command.mentions("reply sounds good", "Rani")); assertFalse(Command.mentions("text mum", "Ibu"));
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); node(h.root, "Study Group", "", 1100, 60, 1500, 120, true);
+        answers.add(call("whatsapp_message", "\"name\":\"Bagas Sunday Football\",\"text\":\"I am coming\"")); c.get().heard("tell bagas I'm coming"); until(() -> asked.size() == 1); pass(2000); assertFalse(Log.all().contains("Checking who it is for"));
+    }
+
+    @Test public void aGroupCallGoesThroughItsChat() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); answers.add(call("whatsapp_call", "\"name\":\"Study Group\"")); answers.add(part("{\"text\":\"Opening it.\"}"));
+        c.get().heard("give the study people a ring"); until(() -> Log.all().contains("Jarvis: Opening it.")); assertTrue(asked.get(1).contains("it may be a group"));
+    }
+
+    @Test public void aNamedButtonIsPressedExactly() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); answers.add(call("tap_spot", "\"x\":400,\"y\":400,\"what\":\"Delete\",\"last\":true")); answers.add(part("{\"text\":\"Gone.\"}"));
+        did.clear(); c.get().heard("get rid of that one"); until(() -> Log.all().contains("Tap Delete. Okay?")); assertFalse(did.contains("tap Delete"));
+        c.get().answer(true); until(() -> Log.all().contains("Jarvis: Gone.")); assertTrue(did.toString(), did.contains("tap Delete")); assertTrue("no guess at the spot", h.pokes.isEmpty()); assertTrue("looks again after a delete", asked.get(1).contains("one more step"));
+    }
+
+    @Test public void answersInTheLanguageYouSpeak() throws Exception {
+        answers.add(part("{\"text\":\"Hi.\"}")); c.get().heard("tell me something nice"); until(() -> asked.size() == 1); assertTrue(asked.get(0).contains("(Answer in English.)")); until(() -> Log.all().contains("Jarvis: Hi."));
+        answers.add(part("{\"text\":\"Halo.\"}")); c.get().heard("aku mau belajar apa dulu ya"); until(() -> asked.size() == 2); assertTrue(asked.get(1).contains("(Answer in Indonesian.)"));
     }
 
     @Test public void noMeansItIsNotDone() throws Exception {

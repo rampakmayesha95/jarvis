@@ -8,11 +8,11 @@ import java.util.regex.Pattern;
 
 /** Turns what you said into one simple action. This test version uses fixed phrases and no AI. */
 final class Command {
-    enum Kind { CALL, VIDEO, OPEN, TAP, READ, MORE, BACK, HOME, DOWN, UP, LEFT, RIGHT, TYPE, SEARCH, HOLD, DEVICE, TOOL, TAKEOVER, RELEASE, STOP, HELP, UNKNOWN }
+    enum Kind { CALL, VIDEO, OPEN, TAP, READ, MORE, BACK, HOME, DOWN, UP, LEFT, RIGHT, TYPE, SEARCH, REFRESH, HOLD, DEVICE, TOOL, TAKEOVER, RELEASE, STOP, HELP, UNKNOWN }
     static final String THIS = "\u0000this";
     private static final Pattern CALL = Pattern.compile("^(?:open whats ?app and )?(video call|voice call|call|ring|phone|telepon|telpon|telfon|hubungi)\\s+(.+?)(?:\\s+(?:on|in|using|with|through|via|di|lewat|pakai|pake) (?:whats ?app|wa))?$");
     private static final Pattern OPEN = Pattern.compile("^(?:open|launch|start|go to|buka)\\s+(?:the |my )?(.+?)(?: app)?$"), TAP = Pattern.compile("^(?:tap|press|click|touch|pencet|tekan|klik)(?: on)?\\s+(?:the )?(.+?)(?: button)?$");
-    private static final Pattern RISKY = Pattern.compile("\\b(send|delete|remove|pay|buy|order|confirm|transfer|submit|post|call|reply|share|sign out|log ?out|uninstall|erase|clear|kirim|hapus|bayar|beli|pesan sekarang|telepon|panggil|panggilan|bagikan|balas|keluar)\\b");
+    private static final Pattern RISKY = Pattern.compile("\\b(send|delete|remove|pay|buy|order|confirm|transfer|submit|post|call|reply|share|sign out|log ?out|reset|factory|force stop|disable|unlock|allow|permission|uninstall|erase|clear|kirim|hapus|bayar|beli|pesan sekarang|telepon|panggil|panggilan|bagikan|balas|keluar)\\b");
     private static final Pattern PRIVATE = Pattern.compile("bank|maybank|maya\\b|cimb|rhb|hsbc|ocbc|uob|bsn|ambank|bimb|muamalat|touchngo|tngd|ewallet|wallet|boost|bigpay|paypal|wise|gxs|aeon|openai|authenticator|1password|bitwarden|lastpass");
     final Kind kind;
     final String what;
@@ -36,6 +36,7 @@ final class Command {
         if (s.matches("(turn|switch) off take ?over|take ?over off|matikan take ?over")) return new Command(Kind.RELEASE, "");
         if (s.matches("hands? off|i('ll| will)? (take|got|have) it( from here)?|let go|lepas(kan)?")) return new Command(Kind.STOP, "");
         if (s.matches("(send|kirim)( it| that| this| the message)?")) return new Command(Kind.TAP, "send");
+        if (s.matches("(refresh|reload|muat ulang|segarkan)( (it|this|the|my|again|page|this page|the page|feed|the feed|youtube|screen|the screen|halaman( ini)?))*")) return new Command(Kind.REFRESH, "");
         Command job = tool(s, said);
         if (job != null) return job;
         for (String[] d : DEVICE) if (s.matches(d[1])) return new Command(Kind.DEVICE, d[0]);
@@ -59,7 +60,7 @@ final class Command {
         return new Command(Kind.UNKNOWN, s);
     }
 
-    private static final Pattern LOOK = Pattern.compile("^(?:search(?: for)?|look for|find|cari(?:kan)?)\\s+(.+)$"), HOLD = Pattern.compile("^(?:hold(?: down)?|long press|select|tahan|pilih)(?: on)?\\s+(?:the )?(.+)$");
+    private static final Pattern LOOK = Pattern.compile("^(?:search(?: for)?|cari(?:kan)?)\\s+(.+)$"), HOLD = Pattern.compile("^(?:hold(?: down)?|long press|select|tahan|pilih)(?: on)?\\s+(?:the )?(.+)$");
     /* ---------- jobs that are clear enough to do without Gemini, using the same tools it has ---------- */
 
     org.json.JSONObject with = new org.json.JSONObject();
@@ -69,8 +70,8 @@ final class Command {
     private static final Pattern TIMER = Pattern.compile("^(?:(?:set|start|make|pasang|buat) )?(?:me )?(?:an? )?(?:(?:timer|countdown)(?: (?:for|of|untuk|selama))? " + NUMBER + " ?" + UNIT + "|" + NUMBER + " ?" + UNIT + " (?:timer|countdown))$"),
         ALARM = Pattern.compile("^(?:(?:set|make|pasang|buat) )?(?:me )?(?:an? |the )?(?:alarm(?: (?:for|at|to|jam))?|wake me up at|bangunkan (?:aku|saya) jam) (\\d{1,2})(?:[: ]?(\\d{2}))?(?: ?(a ?m|p ?m|in the morning|in the evening|at night|pagi|malam|sore))?$"),
         ON = Pattern.compile("^(?:search(?: for)?|look up|find|look for|show me|cari(?:kan)?) (.+) (?:on|in|di) (youtube|google|(?:google )?maps|the web|the internet)$"), FOR = Pattern.compile("^(?:search |look on |cari di )?(youtube|google|maps) (?:for |untuk )?(.+)$"), WAY = Pattern.compile("^(?:navigate|directions?|take me|show me the way|how do i get|arah) (?:to|ke) (.+)$"),
-        PLAY = Pattern.compile("^(?:play|put on|putar(?:kan)?|mainkan|setel) (.+?)(?: (?:on|in|with|di|pakai) (spotify|youtube music|youtube|yt music|[\\w ]*music))?$"), SITE = Pattern.compile("^(?:.*\\bjarvis[, ]+)?(?:please )?(?:open|go to|visit|buka) (?:the )?(?:website )?((?:[a-z0-9-]+(?:\\.| dot ))+(?:com|org|net|edu|gov|my|id|io|dev|ai|app|co|so|me|tv|uk|sg|info|xyz)(?:\\.[a-z]{2})?(?:/\\S*)?)$"),
-        PAGE = Pattern.compile("^(?:open |show |go to |turn (?:on|off) |change |connect (?:to )?|buka |nyalakan |matikan )(?:the |my )?(wi ?-?fi|bluetooth|brightness|display|sounds?|battery|storage|apps?|location|hotspot|airplane mode|do not disturb|dark mode|date|accessibility)(?: settings?)?$");
+        PLAY = Pattern.compile("^(?:play|put on|putar(?:kan)?|mainkan|setel) (.+?)(?: (?:on|in|with|di|pakai) (spotify|youtube music|youtube|yt music|[\\w ]*music))$"), SITE = Pattern.compile("^(?:.*\\bjarvis[, ]+)?(?:please )?(?:open|go to|visit|buka) (?:the )?(?:website )?((?:[a-z0-9-]+(?:\\.| dot ))+(?:com|org|net|edu|gov|my|id|io|dev|ai|app|co|so|me|tv|uk|sg|info|xyz)(?:\\.[a-z]{2})?(?:/\\S*)?)$"),
+        PAGE = Pattern.compile("^(?:open |show |go to |buka )(?:the |my )?(wi ?-?fi|bluetooth|brightness|display|sounds?|battery|storage|apps?|location|hotspot|airplane mode|do not disturb|dark mode|date|accessibility)(?: settings?| page)$");
 
     private static Command tool(String s, String said) {
         Matcher m;
@@ -120,6 +121,12 @@ final class Command {
     boolean open() { return kind == Kind.TYPE || kind == Kind.SEARCH || kind == Kind.TOOL && !what.equals("music") || kind == Kind.UNKNOWN || kind == Kind.HELP || kind == Kind.TAKEOVER || kind == Kind.CALL || kind == Kind.VIDEO; }
     /** How a word sounds, roughly, so light and lite are the same. */
     private static String sound(String w) { return w.replace("ght", "t").replace("ph", "f").replace("ck", "k").replaceAll("(.)\\1", "$1").replaceAll("(?<=..)e$", ""); }
+    /** Whether any word of a name was in what you said, also when it was heard a little wrong. */
+    static boolean mentions(String said, String name) {
+        for (String w : plain(name).split(" ")) if (w.length() > 1) for (String x : plain(said).split(" ")) if (x.equals(w) || near(x, w)) return true;
+        return false;
+    }
+
     static boolean near(String a, String b) { return a.length() >= 3 && b.length() >= 3 && sound(a).equals(sound(b)) || a.length() >= 4 && b.length() >= 4 && far(a, b) <= (a.length() >= 7 ? 2 : 1); }
 
     private static final Pattern TAKE = Pattern.compile("^(?:take ?over|hands on|ambil alih)(?: (?:and |to |then |dan )?(.+))?$");
@@ -150,6 +157,7 @@ final class Command {
             String part = said.substring(from, more ? m.start() : said.length()).trim();
             if (!part.isEmpty()) {
                 Command c = parse(part), last = out.isEmpty() ? null : out.get(out.size() - 1);
+                if (last != null && last.kind == Kind.OPEN && last.what.matches(".*(spotify|music).*") && c.kind == Kind.UNKNOWN) { Command song = parse(part + " on spotify"); if (song.what.equals("play")) { try { song.with.put("app", last.what); } catch (org.json.JSONException ignored) { } c = song; } }
                 boolean known = c.kind != Kind.UNKNOWN && c.kind != Kind.HELP && c.kind != Kind.TAKEOVER && (c.kind != Kind.STOP || last == null);
                 if (known) out.add(c);
                 else if (last != null && last.kind == Kind.TYPE && last.field.isEmpty()) out.set(out.size() - 1, new Command(Kind.TYPE, last.what + joiner + part)); // "and" was part of the text
@@ -182,6 +190,9 @@ final class Command {
     static boolean no(String said) { return clean(said).matches("(.* )?(no|nope|don't|do not|stop|cancel|wrong|wait|never ?mind|tidak|tak|(e?ng)?gak?|ndak|jangan|batal|bukan|salah|tunggu|berhenti)( .*)?"); }
     /** Things that are hard to undo, so Jarvis asks first. */
     static boolean risky(String label) { return RISKY.matcher(label.toLowerCase(Locale.ENGLISH)).find(); }
+    static boolean wipes(String label) { return label.toLowerCase(Locale.ENGLISH).matches("(?s).*\\b(delete|remove|trash|erase|hapus|buang)\\b.*"); }
+    /** Ordinary settings pages can be changed back easily, so moving around there needs no yes each time. Resetting and removing still do. */
+    static boolean harmless(CharSequence pkg) { return pkg != null && pkg.toString().equals("com.android.settings"); }
     /** Places where any tap could change the tablet itself. */
     static boolean careful(CharSequence pkg) { return pkg != null && pkg.toString().matches("(?i).*(\\.settings|packageinstaller|permissioncontroller|com\\.android\\.vending|jarvis).*"); }
     /** Banking, wallets, passwords and ChatGPT. Jarvis never reads or taps there. */

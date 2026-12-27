@@ -256,7 +256,7 @@ public class Hands extends AccessibilityService {
         }
         return best;
     }
-    private static boolean named(AccessibilityNodeInfo n, String where) {
+    static boolean named(AccessibilityNodeInfo n, String where) {
         String all = Command.plain(label(n) + " " + n.getHintText() + " " + n.getContentDescription() + " " + n.getViewIdResourceName());
         for (String w : Command.plain(where).split(" ")) if (w.length() > 2 && !w.matches("box|field|bar|the|kolom") && all.contains(w)) return true;
         return false;
@@ -304,6 +304,19 @@ public class Hands extends AccessibilityService {
         c.commitText(text, 1, null);
         return true;
     }
+
+    boolean inChat() { AccessibilityNodeInfo f = field("message"); return Calls.WHATSAPP.equals(app()) && f != null && (named(f, "message") || named(f, "pesan")); }
+
+    /** Whether the chat with this name is already the open one: its name sits at the top, above the message box. */
+    boolean chatOpen(String who) {
+        AccessibilityNodeInfo f = field("message"), r = screen();
+        if (f == null || r == null || !named(f, "message") && !named(f, "pesan")) return false;
+        Rect m = box(f), whole = box(r);
+        for (AccessibilityNodeInfo n : all()) { Rect b = box(n); if (b.top < whole.top + whole.height() * .14 && b.right > m.left && b.bottom < m.top && fit(Command.plain(who), Command.plain(label(n))) >= 60) return true; }
+        return false;
+    }
+
+    int boxes() { int n = 0; for (AccessibilityNodeInfo x : all()) if (canType(x)) n++; return n; }
 
     /** Presses the keyboard's go or search button. */
     boolean enter() { AccessibilityNodeInfo n = field(""); return n != null && android.os.Build.VERSION.SDK_INT >= 30 && n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId()); }
@@ -407,4 +420,17 @@ public class Hands extends AccessibilityService {
         lastDrag = android.os.SystemClock.elapsedRealtime();
         return dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(w, 0, hold ? 700 : 60)).build(), null, null);
     }
+
+    /** Loads the page again: a refresh button if there is one, otherwise pulling the main list down from its top. */
+    void refresh(int floor, Done d) {
+        for (AccessibilityNodeInfo n : all()) if (n.isClickable() && Command.plain(label(n)).matches("(refresh|reload|muat ulang)( page| this page| tab)?")) { d.done(tap(n)); return; }
+        List<AccessibilityNodeInfo> l = lists(false, "");
+        if (l.isEmpty()) { d.done(false); return; }
+        up(l.get(0), 30, () -> {
+            Rect r = box(l.get(0)); int bottom = floor < r.top + 300 ? r.bottom : Math.min(r.bottom, floor); Path p = new Path();
+            p.moveTo(r.exactCenterX(), r.top + (bottom - r.top) * .2f); p.lineTo(r.exactCenterX(), r.top + (bottom - r.top) * .85f);
+            boolean ok = drag(p); ui.postDelayed(() -> d.done(ok), 700);
+        });
+    }
+    private void up(AccessibilityNodeInfo n, int left, Runnable then) { if (left == 0 || !n.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) { ui.postDelayed(then, 250); return; } ui.postDelayed(() -> { n.refresh(); up(n, left - 1, then); }, 120); }
 }

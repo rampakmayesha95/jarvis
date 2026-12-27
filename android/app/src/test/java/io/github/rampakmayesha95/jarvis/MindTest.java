@@ -57,7 +57,7 @@ public class MindTest {
         assertTrue(say("hi", (n, a) -> "")); assertEquals("Hello boss.", heard);
         say("what did I say", (n, a) -> "");
         assertEquals(3, new JSONObject(asked.get(1)).getJSONArray("contents").length());
-        assertTrue(paths.get(0).startsWith("/models/gemini-helium:")); assertFalse("the key is never in an address", String.join("", paths).contains("good"));
+        assertTrue(paths.get(0).startsWith("/models/gemini-3.5-flash-lite:")); assertFalse("the key is never in an address", String.join("", paths).contains("good"));
     }
 
     @Test public void usesToolsAndKeepsGeminisNotes() throws Exception {
