@@ -1,8 +1,16 @@
 # Jarvis
 
-A small personal dashboard that runs in the browser. It has no server.
+A personal hub for projects, tasks and internship applications. It is a plain web app: no server, no build step.
 
-Right now this is only a test page. It checks Google sign-in and editing one test Google Sheet.
+- `app.js`: the screens
+- `lib/dates.js`: reads dates and quick add text (Malaysia time)
+- `lib/store.js`: the saved copy on the device
+- `lib/google.js`: Google sign-in and Sheets requests
+- `lib/sync.js`: sends changes, checks for new ones, and handles clashes
+- `sw.js`: lets the app open offline
 
-This repo is public. Never add personal data, file IDs, passwords, API keys or a client secret.
-The Google client ID in `config.js` is not a secret. It only names the app to Google.
+The data lives in private Google Sheets. No personal data, file IDs or secret keys belong in this repo. The client ID in `config.js` is public by design.
+
+Tests: `node --test tests/dates.test.mjs` and `node tests/app.test.cjs` (needs Playwright). All test data is made up.
+
+The Archivo font is under the SIL Open Font License (`fonts/OFL.txt`). Some movements are adapted from Transitions.dev.

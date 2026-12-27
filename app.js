@@ -1,165 +1,250 @@
-import { CLIENT_ID } from './config.js';
+import * as g from './lib/google.js';
+import * as S from './lib/sync.js';
+import { now, readDate, passed, iso, nice, short, weekday, long, clock, quickAdd } from './lib/dates.js';
 
-const SCOPE = 'https://www.googleapis.com/auth/drive.file';
-const SHEET_TITLE = 'Jarvis Test Sheet';
-const HEADER = ['id', 'note', 'count', 'changed by', 'updated at'];
-const ROW_ID = 'test-1';
-const HOME = new URL('./', location.href).href.split(/[?#]/)[0];
+const { state } = S;
 const $ = id => document.getElementById(id);
-const store = {
-  get: k => { try { return JSON.parse(localStorage.getItem('jarvis-test-' + k)); } catch { return null; } },
-  set: (k, v) => localStorage.setItem('jarvis-test-' + k, JSON.stringify(v)),
-  del: k => localStorage.removeItem('jarvis-test-' + k),
-};
-const say = text => { $('message').textContent = text; };
-const token = () => { const t = store.get('token'); return t && t.until > Date.now() ? t.value : null; };
+const PROJECT_STATUS = ['Not started', 'Active', 'Waiting', 'Done'], PRIORITY = ['High', 'Normal', 'Low'];
 
-function keepToken(value, seconds, method) {
-  store.set('token', { value, until: Date.now() + (Number(seconds) - 60) * 1000 });
-  store.set('method', method);
-}
-
-// Method A: the whole page goes to Google and comes back.
-function goToGoogle(pick) {
-  const state = crypto.randomUUID();
-  store.set('state', state);
-  const q = new URLSearchParams({ client_id: CLIENT_ID, redirect_uri: HOME, response_type: 'token', scope: SCOPE, state });
-  if (pick) {
-    q.set('prompt', 'consent');
-    q.set('trigger_onepick', 'true');
-    q.set('mimetypes', 'application/vnd.google-apps.spreadsheet');
+// Builds page parts. Text from the Sheets is always added as plain text, never as code.
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === false || v == null) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'value') e.value = v;
+    else e.setAttribute(k, v === true ? '' : v);
   }
-  location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + q);
+  e.append(...kids.flat(9).filter(x => x !== null && x !== undefined && x !== false && x !== ''));
+  return e;
+}
+const ICONS = { today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'path');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p); return s;
+}
+const safeLink = u => { try { const x = new URL(String(u).trim()); return x.protocol === 'https:' || x.protocol === 'http:' ? x.href : null; } catch { return null; } };
+const linkOut = (u, text, cls = 'btn') => { const s = safeLink(u); return s && h('a', { class: cls, href: s, target: '_blank', rel: 'noopener noreferrer' }, text); };
+const local = { get: k => { try { return JSON.parse(localStorage.getItem('jarvis-' + k)); } catch { return null; } }, set: (k, v) => localStorage.setItem('jarvis-' + k, JSON.stringify(v)) };
+
+const projects = () => S.view('Projects').filter(p => !p.v['deleted at']);
+const tasks = () => { const live = new Map(projects().map(p => [p.key, p])); return S.view('Tasks').filter(t => !t.v['deleted at'] && (!t.v['project id'] || live.has(t.v['project id']))).map(t => ({ ...t, project: live.get(t.v['project id'])?.v.name || 'No project', done: t.v.done.toUpperCase() === 'TRUE', due: readDate(t.v['due date']) })); };
+const jobs = () => S.view('Shortlist').map(j => ({ ...j, closes: readDate(j.v.Closes), status: S.STATUSES.find(s => s.toLowerCase() === j.v.Status.trim().toLowerCase()) || 'Other' }));
+const byDue = (a, b) => (a.kind === 'date' ? a.day * 1440 + (a.min ?? 1439) : 1e12) - (b.kind === 'date' ? b.day * 1440 + (b.min ?? 1439) : 1e12);
+const dayWord = (day, n) => (day === n.day ? 'today' : day === n.day + 1 ? 'tomorrow' : day > n.day && day < n.day + 7 ? 'on ' + weekday(day) : 'on ' + short(day));
+const when = (d, n) => (d.kind === 'none' ? '' : d.kind === 'unknown' ? d.raw : (d.day === n.day ? (d.min === null ? 'Today' : '') : d.day > n.day && d.day <= n.day + 6 ? weekday(d.day).slice(0, 3) : short(d.day)) + (d.min === null ? '' : ' ' + clock(d.min))).trim();
+
+/* ---------- saving ---------- */
+const logged = (kind, tab, key, set, text) => ({ kind, tab, key, set, text });
+function tick(t) {
+  const done = !t.done;
+  S.change([logged('edit', 'Tasks', t.key, { done: done ? 'TRUE' : 'FALSE' }, `${done ? 'Ticked off' : 'Unticked'} task: ${t.v.title}`)]);
+  if (done) toast(`Done: ${t.v.title}`, () => S.change([logged('edit', 'Tasks', t.key, { done: 'FALSE' }, `Unticked task: ${t.v.title}`)]));
+}
+function remove(tab, row, name) {
+  const what = tab === 'Tasks' ? 'task' : 'project';
+  S.change([logged('edit', tab, row.key, { 'deleted at': new Date().toISOString() }, `Deleted ${what}: ${name}`)]);
+  toast(`Deleted: ${name}`, () => S.change([logged('edit', tab, row.key, { 'deleted at': '' }, `Restored ${what}: ${name}`)]));
+}
+let toastTimer;
+function toast(text, undo, label = 'Undo') {
+  const t = $('toast'); clearTimeout(toastTimer);
+  t.replaceChildren(h('span', {}, text), undo ? h('button', { onclick: () => { t.classList.remove('open'); undo(); } }, label) : '');
+  t.classList.add('open'); toastTimer = setTimeout(() => t.classList.remove('open'), undo ? 8000 : 4000);
 }
 
-function comeBackFromGoogle() {
-  const p = new URLSearchParams(location.search.slice(1) + '&' + location.hash.slice(1));
-  if (!p.has('access_token') && !p.has('error')) return null;
-  history.replaceState(null, '', HOME); // take the token out of the address bar straight away
-  const expected = store.get('state');
-  store.del('state');
-  if (!expected || p.get('state') !== expected) return 'Sign-in came back, but the safety check did not match. Nothing was saved. Please tell Claude: "state mismatch".';
-  if (p.has('error')) return 'Google said: ' + p.get('error');
-  if (!(p.get('scope') || '').split(' ').includes(SCOPE)) return 'The file permission was not ticked. Sign in again and allow it.';
-  keepToken(p.get('access_token'), p.get('expires_in'), 'A');
-  return p.has('picked_file_ids') ? 'Signed in, and Google returned your picked file.' : 'Signed in.';
+/* ---------- bottom sheets (forms) ---------- */
+const sheet = $('sheet'); let guard = null;
+function openSheet(title, body, changed = null) {
+  guard = changed;
+  sheet.replaceChildren(h('div', { class: 'sheet-in' }, h('header', {}, h('h2', { id: 'sheet-title' }, title), h('button', { class: 'plain', onclick: closeSheet }, 'Close')), body));
+  sheet.setAttribute('aria-labelledby', 'sheet-title');
+  if (!sheet.open) sheet.showModal();
+}
+function closeSheet(e) { if (guard?.() && e !== true && !confirm('Close without saving your changes?')) return; guard = null; sheet.close(); }
+sheet.addEventListener('cancel', e => { e.preventDefault(); closeSheet(); });
+sheet.addEventListener('click', e => { if (e.target === sheet) closeSheet(); });
+let ids = 0;
+function field(label, el, hint) { const id = 'f' + ++ids; el.id = id; return h('div', { class: 'field' }, h('label', { for: id }, label), el, hint && h('small', {}, hint)); }
+const input = (value = '', p = {}) => h('input', { value, autocomplete: 'off', ...p });
+const select = (list, value) => { const s = h('select', {}, list.map(o => { const [v, t] = Array.isArray(o) ? o : [o, o]; return h('option', { value: v }, t); })); s.value = value; if (s.selectedIndex < 0) { s.prepend(h('option', { value }, value || 'Not set')); s.value = value; } return s; };
+const dirty = els => { const was = els.map(e => e.value); return () => els.some((e, i) => e.value !== was[i]); };
+function form(rows, save, button, more) {
+  const err = h('p', { class: 'error', role: 'alert' });
+  const f = h('form', { onsubmit: async e => { e.preventDefault(); const bad = save(); if (typeof bad === 'string') { err.textContent = bad; return; } try { await bad; closeSheet(true); } catch { err.textContent = 'This device could not store the change. Nothing was saved.'; } } }, rows, err, h('button', { class: 'btn main', type: 'submit' }, button), more);
+  return f;
+}
+function dueFields(text) {
+  const d = readDate(text), date = input(d.kind === 'date' ? iso(d.day) : '', { type: 'date' }), time = input(d.kind === 'date' && d.min !== null ? clock(d.min) : '', { type: 'time' });
+  const odd = d.kind === 'unknown' ? `The Sheet says "${d.raw}", which Jarvis cannot read as a date.` : '';
+  const was = date.value + time.value;
+  return { date, time, row: [h('div', { class: 'two' }, field('Due date', date, odd), field('Time, if any', time))], read: () => (date.value + time.value === was ? text || '' : date.value + (date.value && time.value ? ' ' + time.value : '')) };
+}
+const projectList = () => [['', 'No project'], ...projects().map(p => [p.key, p.v.name])];
+
+function editTask(t, preset = {}) {
+  const v = t?.v || { title: '', 'project id': '', 'due date': '', priority: 'Normal', ...preset };
+  const title = input(v.title, { maxlength: 300, required: true }), proj = select(projectList(), v['project id']), due = dueFields(v['due date']), pr = select(PRIORITY, v.priority || 'Normal');
+  openSheet(t ? 'Edit task' : 'New task', form([field('Task', title), field('Project', proj), due.row, field('Priority', pr)], () => {
+    if (!title.value.trim()) return 'Type what the task is.';
+    if (due.time.value && !due.date.value) return 'Choose a date for that time.';
+    const set = { title: title.value.trim(), 'project id': proj.value, 'due date': due.read(), priority: pr.value };
+    if (t) return S.change([logged('edit', 'Tasks', t.key, set, `Edited task: ${set.title}`)]);
+    const id = 't-' + crypto.randomUUID(); return S.change([logged('add', 'Tasks', id, { id, ...set, done: 'FALSE' }, `Added task: ${set.title}`)]);
+  }, t ? 'Save task' : 'Add task', t && h('button', { type: 'button', class: 'btn quiet', onclick: () => { closeSheet(true); remove('Tasks', t, t.v.title); } }, 'Delete task')), dirty([title, proj, due.date, due.time, pr]));
+}
+function editProject(p) {
+  const v = p?.v || { name: '', status: 'Active', progress: '', 'next step': '', 'Drive link': '', 'chat link': '' };
+  const name = input(v.name, { maxlength: 200, required: true }), st = select(PROJECT_STATUS, v.status), pg = input(v.progress.replace('%', ''), { type: 'number', min: 0, max: 100, inputmode: 'numeric' }), nx = input(v['next step'], { maxlength: 500 }), dl = input(v['Drive link'], { type: 'url', placeholder: 'https://' }), cl = input(v['chat link'], { type: 'url', placeholder: 'https://' });
+  openSheet(p ? 'Edit project' : 'New project', form([field('Name', name), h('div', { class: 'two' }, field('Status', st), field('Progress %', pg)), field('Next step', nx), field('Google Drive link', dl), field('AI chat link', cl, 'A saved chat from Claude, ChatGPT, Gemini or Copilot')], () => {
+    if (!name.value.trim()) return 'Type a project name.';
+    for (const x of [dl, cl]) if (x.value.trim() && !safeLink(x.value)) return 'Links must start with https://';
+    const set = { name: name.value.trim(), status: st.value, progress: pg.value, 'next step': nx.value.trim(), 'Drive link': dl.value.trim(), 'chat link': cl.value.trim() };
+    if (p) return S.change([logged('edit', 'Projects', p.key, set, `Edited project: ${set.name}`)]);
+    const id = 'p-' + crypto.randomUUID(); return S.change([logged('add', 'Projects', id, { id, ...set }, `Added project: ${set.name}`)]);
+  }, p ? 'Save project' : 'Add project', p && h('button', { type: 'button', class: 'btn quiet', onclick: () => { closeSheet(true); location.hash = '#projects'; remove('Projects', p, p.v.name); } }, 'Delete project')), dirty([name, st, pg, nx, dl, cl]));
+}
+function editJob(j) {
+  const n = now(), applied = readDate(j.v['Date applied']);
+  const st = select(S.STATUSES, S.STATUSES.includes(j.status) ? j.status : j.v.Status), da = input(applied.kind === 'date' ? iso(applied.day) : '', { type: 'date' }), no = h('textarea', { rows: 4, maxlength: 5000, value: j.v.Notes });
+  const wasDate = da.value;
+  st.addEventListener('change', () => { if (st.value === 'Applied' && !da.value) da.value = iso(now().day); });
+  const facts = [['Closes', j.v.Closes + (passed(j.closes, n) ? ' (closed)' : '')], ['Type', j.v.Type], ['Office', j.v['Office area']], ['From home', j.v['From home (Pantai)'] ?? j.v['From home']], ['How to apply', j.v['How to apply']], ['Cover letter ready', j.v['Cover letter ready']]];
+  openSheet(j.v.Company, [h('p', { class: 'lead' }, j.v.Role), linkOut(j.v.Link, 'Open job page', 'btn main'), h('dl', {}, facts.filter(f => f[1]).map(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])),
+    j.locked ? h('p', { class: 'error' }, 'This row has no link, or the same link as another row, so Jarvis cannot safely change it. Edit it in the Sheet.') :
+    form([field('Status', st), field('Date applied', da, applied.kind === 'unknown' ? `The Sheet says "${applied.raw}".` : ''), field('Notes', no)], () => {
+      const set = { Status: st.value, Notes: no.value };
+      if (da.value !== wasDate) set['Date applied'] = da.value ? nice(readDate(da.value).day) : '';
+      return S.change([logged('edit', 'Shortlist', j.key, set, `Updated internship: ${j.v.Company}${st.value !== j.status ? `, status ${st.value}` : ''}`)]);
+    }, 'Save changes')], dirty([st, da, no]));
+}
+function quick() {
+  const text = input(local.get('draft') || '', { maxlength: 300, placeholder: 'ERD due Friday', enterkeyhint: 'next' });
+  text.addEventListener('input', () => local.set('draft', text.value));
+  openSheet('Quick add', h('form', { onsubmit: e => {
+    e.preventDefault(); if (!text.value.trim()) return;
+    const q = quickAdd(text.value, projects().map(p => ({ id: p.key, name: p.v.name })));
+    const title = input(q.title, { maxlength: 300 }), proj = select(projectList(), q.projectId), due = dueFields(q.due), pr = select(PRIORITY, q.priority), d = readDate(q.due);
+    openSheet('Is this right?', form([h('p', { class: 'lead' }, d.kind === 'date' ? `Due ${long(d.day)}${d.min === null ? '' : ' at ' + clock(d.min)}` : 'No due date found'), field('Task', title), field('Project', proj), due.row, field('Priority', pr)], () => {
+      if (!title.value.trim()) return 'Type what the task is.';
+      if (due.time.value && !due.date.value) return 'Choose a date for that time.';
+      const id = 't-' + crypto.randomUUID(); local.set('draft', '');
+      return S.change([logged('add', 'Tasks', id, { id, 'project id': proj.value, title: title.value.trim(), 'due date': due.read(), priority: pr.value, done: 'FALSE' }, `Added task: ${title.value.trim()}`)]);
+    }, 'Add task'));
+  } }, field('What do you need to do?', text, 'Add a day if you like: tomorrow, Friday, 5 Jan, in 3 days, 3pm'), h('button', { class: 'btn main' }, 'Next')));
+  text.focus();
+}
+function conflict(op) {
+  const both = op.why === 'both', why = { gone: 'This row is no longer in the Sheet.', locked: 'Another row in the Sheet has the same id, so Jarvis cannot tell them apart.', moved: 'The Sheet was being rearranged while Jarvis saved. Please check this row in the Sheet.' }[op.why];
+  openSheet('Changed in two places', [h('p', { class: 'lead' }, op.text), both ? h('dl', {}, Object.keys(op.theirs).map(c => [h('dt', {}, c), h('dd', {}, `Yours: ${op.set[c] || 'empty'}`), h('dd', {}, `In the Sheet: ${op.theirs[c] || 'empty'}`)])) : h('p', {}, why),
+    both && h('button', { class: 'btn main', onclick: () => { closeSheet(true); S.resolve(op, true); } }, 'Use mine'), h('button', { class: 'btn quiet', onclick: () => { closeSheet(true); S.resolve(op, false); } }, both ? 'Keep the Sheet version' : 'Remove my waiting change')]);
+}
+function account() {
+  const waiting = state.ops.length;
+  openSheet('Jarvis', [h('p', {}, statusText()[1]), h('p', {}, waiting ? `${waiting} change${waiting > 1 ? 's' : ''} waiting to be saved.` : 'Everything on this device is saved.'),
+    h('button', { class: 'btn main', onclick: () => { closeSheet(true); refresh(); } }, 'Refresh'), h('button', { class: 'btn quiet', onclick: () => g.signIn(true) }, 'Pick Sheets again'),
+    h('button', { class: 'btn quiet', onclick: async () => {
+      const n = state.ops.length;
+      if (!confirm(n ? `${n} change${n > 1 ? 's are' : ' is'} not saved to your Sheet. Sign out and lose ${n > 1 ? 'them' : 'it'}?` : 'Sign out and clear the copy on this device? Your Sheets are not affected.')) return;
+      closeSheet(true); await S.clear(); Object.keys(localStorage).filter(k => k.startsWith('jarvis-')).forEach(k => localStorage.removeItem(k)); render(); toast('Signed out. The copy on this device is gone.');
+    } }, 'Sign out')]);
 }
 
-// Method B: Google opens a small window.
-let popupClient;
-function loadPopup() {
-  const s = document.createElement('script');
-  s.src = 'https://accounts.google.com/gsi/client';
-  s.onload = () => {
-    popupClient = google.accounts.oauth2.initTokenClient({
-      client_id: CLIENT_ID, scope: SCOPE,
-      callback: r => {
-        if (r.error) return say('Method B failed: ' + r.error);
-        keepToken(r.access_token, r.expires_in, 'B');
-        checks();
-        run(read, 'Signed in with method B. Reading…');
-      },
-      error_callback: e => say('Method B failed: ' + e.type),
-    });
-    checks();
-  };
-  document.head.append(s);
+/* ---------- screens ---------- */
+function statusText() {
+  const waiting = state.ops.some(o => !o.state);
+  if (state.ops.some(o => o.state)) return ['Needs you', 'One of your changes needs a decision.'];
+  if (state.status === 'offline') return ['Offline', 'You are offline. This is your saved copy.'];
+  if (state.status === 'signin') return [waiting ? 'Not saved' : 'Sign in', 'Google sign-in has ended.'];
+  if (state.status === 'slow') return [waiting ? 'Not saved, try again' : 'Slowed down', state.problem];
+  if (state.status === 'problem') return [waiting ? 'Not saved, try again' : 'Problem', state.problem];
+  if (waiting) return ['Saving', 'Saving your changes.'];
+  return [state.loaded && state.last ? 'Saved' : 'Checking', 'Up to date with your Sheets.'];
+}
+const refresh = () => (g.token() ? S.sync() : navigator.onLine ? g.signIn() : toast('You are offline.'));
+const syncBar = () => h('div', { class: 'sync' }, h('button', { class: 'plain', id: 'status', onclick: account }, statusText()[0]), h('button', { class: 'plain round', id: 'refresh', 'aria-label': 'Refresh', onclick: refresh }, icon('sync')));
+function notices() {
+  const out = [], n = state.ops.filter(o => !o.state).length;
+  for (const op of state.ops.filter(o => o.state)) out.push(h('div', { class: 'notice' }, h('p', {}, op.text), h('button', { class: 'btn', onclick: () => conflict(op) }, 'Decide')));
+  if (state.status === 'offline') out.push(h('div', { class: 'notice' }, h('p', {}, `You are offline. This is your saved copy.${n ? ` ${n} waiting to be saved.` : ''}`)));
+  else if (state.status === 'signin') out.push(h('div', { class: 'notice' }, h('p', {}, n ? `Sign in to save ${n} change${n > 1 ? 's' : ''}. ${n > 1 ? 'They are' : 'It is'} safe on this device.` : state.loaded ? 'Sign in to sync with your Sheets.' : 'Sign in to load your projects.'), h('button', { class: 'btn main', id: 'signin', onclick: () => g.signIn() }, 'Sign in with Google')));
+  else if (state.status === 'problem' || state.status === 'slow') out.push(h('div', { class: 'notice' }, h('p', {}, state.problem), h('button', { class: 'btn', onclick: refresh }, 'Try again')));
+  else if (state.last && (!state.files.hub || !state.files.tracker)) out.push(h('div', { class: 'notice' }, h('p', {}, `Jarvis cannot see ${[!state.files.hub && 'your project Sheet', !state.files.tracker && 'your internship Sheet'].filter(Boolean).join(' or ')} yet. Pick ${!state.files.hub && !state.files.tracker ? 'both' : 'it'} once.`), h('button', { class: 'btn main', id: 'pick', onclick: () => g.signIn(true) }, 'Pick Sheets')));
+  return out;
+}
+const check = t => h('button', { class: 't-check', role: 'checkbox', 'aria-checked': String(t.done), 'aria-label': `Done: ${t.v.title}`, id: 'c-' + t.key, onclick: () => tick(t) }, (() => { const s = icon('today'); s.setAttribute('viewBox', '0 0 24 24'); return s; })());
+const taskRow = (t, n, sub = t.project) => h('div', { class: 'row' }, check(t), h('button', { class: 'open' + (t.done ? ' done' : ''), id: 'o-' + t.key, onclick: () => editTask(t) }, h('span', { class: 'what' }, h('b', {}, t.v.title), h('small', {}, [sub, t.v.priority === 'High' && 'High priority', t.waiting && 'Waiting to save'].filter(Boolean).join(', '))), h('time', {}, when(t.due, n))));
+const jobRow = (j, n, today) => h('div', { class: 'row' }, h('span', { class: 'mark' }, icon('work')), h('button', { class: 'open', id: 'j-' + j.key, onclick: () => editJob(j) }, h('span', { class: 'what' }, h('b', {}, j.v.Company), h('small', {}, [today ? 'Closes, not applied' : j.v.Role, j.v.Type, j.waiting && 'Waiting to save'].filter(Boolean).join(', '))), h('time', { class: passed(j.closes, n) ? 'gone' : '' }, j.closes.kind === 'none' ? (today ? '' : 'No date') : passed(j.closes, n) ? 'Closed' : when(j.closes, n))));
+
+function first(list, n) {
+  const skip = local.get('skip'), hidden = skip?.day === n.day ? skip.keys : [];
+  const c = list.filter(x => !hidden.includes(x.key)), high = x => (x.v.priority === 'High' ? 0 : 1);
+  const at = x => x.day * 1440 + (x.min ?? 1439), soon = c.filter(x => x.job && at(x.d) - (n.day * 1440 + n.min) <= 48 * 60);
+  if (soon.length) return soon[0]; // a closed application cannot be done late, so these come first
+  return [...c].sort((a, b) => Math.max(a.d.day, n.day) - Math.max(b.d.day, n.day) || high(a) - high(b) || byDue(a.d, b.d))[0];
+}
+function today() {
+  const n = now();
+  const list = [...tasks().filter(t => !t.done && t.due.kind === 'date').map(t => ({ ...t, d: t.due })), ...jobs().filter(j => j.status === 'Not applied' && j.closes.kind === 'date' && !passed(j.closes, n)).map(j => ({ ...j, d: j.closes, job: true }))].filter(x => x.d.day <= n.day + 7).sort((a, b) => byDue(a.d, b.d));
+  const late = x => !x.job && passed(x.d, n), f = first(list, n);
+  const groups = [['Late', list.filter(late), 'late'], ['Today', list.filter(x => !late(x) && x.d.day === n.day)], ['Next 7 days', list.filter(x => x.d.day > n.day)]];
+  const time = f && (f.d.min !== null ? ` at ${clock(f.d.min)}` : '');
+  const hero = f ? [h('h1', {}, f.job ? `Apply to ${f.v.Company}` : f.v.title),
+    h('p', {}, f.job ? `Closes ${dayWord(f.d.day, n)}${time}.${/^yes/i.test(f.v['Cover letter ready']) ? ' Your cover letter is ready.' : ''}` : `${late(f) ? 'Was due' : 'Due'} ${dayWord(f.d.day, n)}${time}. ${f.project}.`),
+    h('div', { class: 'acts' }, f.job ? linkOut(f.v.Link, 'Open job page', 'btn main') || h('button', { class: 'btn main', onclick: () => editJob(f) }, 'See details') : h('button', { class: 'btn main', onclick: () => tick(f) }, 'Mark as done'), h('button', { class: 'btn plain', onclick: () => { const s = local.get('skip'); local.set('skip', { day: n.day, keys: [...(s?.day === n.day ? s.keys : []), f.key] }); render(); } }, 'Not now'))]
+    : [h('h1', {}, state.loaded ? 'Nothing due this week' : 'Welcome to Jarvis'), h('p', {}, state.loaded ? 'Enjoy it, or add something new.' : 'Sign in, then pick your two Sheets once.')];
+  return h('div', { class: 'today' }, h('section', { class: 'hero' }, h('div', { class: 'top' }, h('span', {}, long(n.day)), syncBar()), hero),
+    h('div', { class: 'lists' }, notices(), state.loaded && groups.map(([t, l, c]) => (c && !l.length ? null : h('section', { class: c || '' }, h('h2', {}, t, h('span', {}, l.length)), l.length ? l.map(x => (x.job ? jobRow(x, n, true) : taskRow(x, n))) : h('p', { class: 'none' }, 'Nothing here'))))));
+}
+const page = (title, act, ...body) => h('div', { class: 'page' }, h('div', { class: 'top' }, h('h1', {}, title), syncBar()), notices(), act, ...body);
+const bar = v => { const m = /^\s*(\d+(?:\.\d+)?)\s*%?\s*$/.exec(v); if (!m) return null; const p = h('progress', { max: 100, value: Math.min(100, +m[1]), 'aria-label': 'Progress' }); return h('div', { class: 'prog' }, p, h('span', {}, `${m[1]}%`)); };
+function projectsPage() {
+  const all = tasks(), list = projects(), loose = all.filter(t => !t.v['project id'] && !t.done), n = now();
+  return page('Projects', h('button', { class: 'btn main', id: 'newp', onclick: () => editProject() }, 'New project'),
+    h('div', { class: 'cards' }, list.map(p => { const mine = all.filter(t => t.v['project id'] === p.key && !t.done); return h('a', { class: 'card', href: '#project/' + encodeURIComponent(p.key), id: 'p-' + p.key }, h('b', {}, p.v.name), h('small', {}, [p.v.status, `${mine.length} open task${mine.length === 1 ? '' : 's'}`, p.waiting && 'Waiting to save'].filter(Boolean).join(', ')), bar(p.v.progress), p.v['next step'] && h('p', {}, 'Next: ' + p.v['next step'])); })),
+    !list.length && state.loaded && h('p', { class: 'none' }, 'No projects yet. Add your first one.'),
+    loose.length ? h('section', {}, h('h2', {}, 'Tasks with no project', h('span', {}, loose.length)), loose.sort((a, b) => byDue(a.due, b.due)).map(t => taskRow(t, n, ''))) : null);
+}
+function projectPage(id) {
+  const p = projects().find(x => x.key === id); if (!p) return page('Project not found', h('a', { class: 'btn', href: '#projects' }, 'All projects'));
+  const mine = tasks().filter(t => t.v['project id'] === id).sort((a, b) => byDue(a.due, b.due)), open = mine.filter(t => !t.done), done = mine.filter(t => t.done), n = now();
+  return page(p.v.name, h('div', { class: 'acts' }, h('button', { class: 'btn main', id: 'newt', onclick: () => editTask(null, { 'project id': id }) }, 'Add task'), h('button', { class: 'btn', id: 'editp', onclick: () => editProject(p) }, 'Edit project'), linkOut(p.v['Drive link'], 'Open Drive'), linkOut(p.v['chat link'], 'Open chat')),
+    h('p', { class: 'lead' }, [p.v.status, p.v['next step'] && 'Next: ' + p.v['next step']].filter(Boolean).join('. ')), bar(p.v.progress),
+    h('section', {}, h('h2', {}, 'To do', h('span', {}, open.length)), open.length ? open.map(t => taskRow(t, n, '')) : h('p', { class: 'none' }, 'No open tasks')),
+    done.length ? h('section', {}, h('h2', {}, 'Done', h('span', {}, done.length)), done.map(t => taskRow(t, n, ''))) : null);
+}
+let find = '', type = 'All';
+function jobsPage() {
+  const n = now(), q = find.trim().toLowerCase(), list = jobs().filter(j => (type === 'All' || j.v.Type.trim().toLowerCase() === type.toLowerCase()) && (!q || ['Company', 'Role', 'Office area', 'Notes', 'Type'].some(c => (j.v[c] || '').toLowerCase().includes(q))));
+  const sort = (a, b) => passed(a.closes, n) - passed(b.closes, n) || byDue(a.closes, b.closes) || a.v.Company.localeCompare(b.v.Company);
+  const groups = [...S.STATUSES, 'Other'].map(s => [s, list.filter(j => j.status === s).sort(sort)]).filter(([s, l]) => s !== 'Other' || l.length);
+  return page('Internships', h('div', { class: 'filters' }, h('input', { type: 'search', id: 'find', value: find, placeholder: 'Search', 'aria-label': 'Search internships', oninput: e => { find = e.target.value; render(); } }), h('div', { class: 'chips', role: 'group', 'aria-label': 'Type' }, ['All', 'BA', 'Backup'].map(t => h('button', { id: 'type-' + t, 'aria-pressed': String(type === t), onclick: () => { type = t; render(); } }, t)))),
+    h('div', { class: 'board' }, groups.map(([s, l]) => h('section', {}, h('h2', {}, s, h('span', {}, l.length)), l.length ? l.map(j => jobRow(j, n)) : h('p', { class: 'none' }, 'None')))));
 }
 
-async function api(url, options = {}) {
-  const value = token();
-  if (!value) throw new Error('Please sign in again. Your typed note is safe.');
-  const r = await fetch(url, { ...options, headers: { Authorization: 'Bearer ' + value, 'Content-Type': 'application/json' } });
-  if (r.status === 401) { store.del('token'); checks(); throw new Error('Google sign-in ended. Sign in again. Your typed note is safe.'); }
-  const body = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error('Google error ' + r.status + ': ' + (body.error?.message || 'no details'));
-  return body;
+let lastView = '';
+function render() {
+  const [view, id] = (location.hash.slice(1) || 'today').split('/'), at = document.activeElement?.id, sel = at === 'find' ? $('find').selectionStart : null;
+  const tab = view === 'project' ? 'projects' : view;
+  $('nav').replaceChildren(h('b', { class: 'logo' }, 'Jarvis'), ...[['today', 'Today', 'today'], ['projects', 'Projects', 'projects'], ['internships', 'Internships', 'work']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, 'aria-current': tab === k && 'page' }, icon(i), t)), h('button', { id: 'nav-add', onclick: quick }, icon('add'), 'Quick add'));
+  const y = scrollY;
+  $('main').replaceChildren(view === 'projects' ? projectsPage() : view === 'project' ? projectPage(decodeURIComponent(id || '')) : view === 'internships' ? jobsPage() : today());
+  document.body.dataset.view = view;
+  if (at && !sheet.open) { const e = $(at); e?.focus({ preventScroll: true }); if (sel !== null) e?.setSelectionRange(sel, sel); }
+  scrollTo(0, location.hash === lastView ? y : 0); lastView = location.hash;
 }
 
-// Under drive.file, Google lists only files this app may open.
-async function findSheet() {
-  const q = new URLSearchParams({
-    q: `name = '${SHEET_TITLE}' and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false`,
-    fields: 'files(id,name)',
-  });
-  const { files = [] } = await api('https://www.googleapis.com/drive/v3/files?' + q);
-  if (files.length === 0) throw new Error(`The app cannot see "${SHEET_TITLE}". Use the first button and pick it.`);
-  if (files.length > 1) throw new Error(`There is more than one "${SHEET_TITLE}". Nothing was changed.`);
-  return 'https://sheets.googleapis.com/v4/spreadsheets/' + encodeURIComponent(files[0].id) + '/values/';
+const back = g.returned();
+await S.load().catch(() => { state.problem = 'This device could not open its saved copy.'; });
+S.onChange(render);
+addEventListener('hashchange', render);
+if (!g.token()) state.status = navigator.onLine ? 'signin' : 'offline';
+render(); if (back) toast(back);
+S.start();
+navigator.storage?.persist?.();
+setInterval(() => { if (!document.hidden && !sheet.open && !g.token() && state.status === 'idle') { state.status = 'signin'; render(); } }, 5000);
+if ('serviceWorker' in navigator) {
+  const had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('A new version is ready.', () => location.reload(), 'Reload'); });
 }
-
-async function getRow(base) {
-  const { values = [] } = await api(base + 'A:E');
-  if (JSON.stringify(values[0]) !== JSON.stringify(HEADER)) throw new Error('The column names are not what I expected. Nothing was changed.');
-  const at = values.flatMap((r, i) => (i && r[0] === ROW_ID ? [i] : []));
-  if (at.length !== 1) throw new Error(`Expected one row with id "${ROW_ID}", found ${at.length}. Nothing was changed.`);
-  return { number: at[0] + 1, cells: values[at[0]] };
-}
-
-const show = c => `Note: ${c[1] ?? ''}\nCount: ${c[2] ?? ''}\nChanged by: ${c[3] ?? ''}\nAt: ${c[4] ?? ''}`;
-
-async function read() {
-  const { cells } = await getRow(await findSheet());
-  $('after').textContent = show(cells);
-  say('Read the Sheet.');
-}
-
-async function save() {
-  const note = $('note').value.trim();
-  if (!note) throw new Error('Type a note first.');
-  const base = await findSheet();
-  const row = await getRow(base);
-  $('before').textContent = show(row.cells);
-  const when = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Kuala_Lumpur' });
-  const next = [note, Number(row.cells[2] || 0) + 1, 'Jarvis', when];
-  await api(`${base}B${row.number}:E${row.number}?valueInputOption=RAW`, { method: 'PUT', body: JSON.stringify({ values: [next] }) });
-  const now = await getRow(base); // read again so the screen shows what the Sheet really holds
-  $('after').textContent = show(now.cells);
-  if (now.cells[1] !== note) throw new Error('The Sheet does not show the new note.');
-  store.del('note');
-  $('note').value = '';
-  say('Saved. The Sheet now has your note.');
-}
-
-let busy = false;
-async function run(job, text) {
-  if (busy) return;
-  busy = true; checks(); say(text);
-  try { await job(); } catch (e) { say(navigator.onLine ? e.message : 'You are offline. Your typed note is safe.'); }
-  busy = false; checks();
-}
-
-function checks() {
-  const full = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  const t = store.get('token');
-  const list = [
-    'Opened from the Home Screen: ' + (full ? 'yes' : 'no'),
-    'Signed in: ' + (token() ? 'yes, until ' + new Date(t.until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : 'no'),
-    'Last sign-in method: ' + (store.get('method') || 'none'),
-  ];
-  $('checks').replaceChildren(...list.map(x => Object.assign(document.createElement('li'), { textContent: x })));
-  $('pick').disabled = $('signin').disabled = !CLIENT_ID || busy;
-  $('popup').disabled = !popupClient || busy;
-  $('read').disabled = $('save').disabled = !token() || busy;
-}
-
-$('note').value = store.get('note') || '';
-$('note').addEventListener('input', e => store.set('note', e.target.value));
-$('pick').addEventListener('click', () => goToGoogle(true));
-$('signin').addEventListener('click', () => goToGoogle(false));
-$('popup').addEventListener('click', () => popupClient.requestAccessToken({ prompt: '' }));
-$('read').addEventListener('click', () => run(read, 'Reading…'));
-$('save').addEventListener('click', () => run(save, 'Saving…'));
-$('signout').addEventListener('click', () => {
-  if (store.get('note') && !confirm('You have a note that is not saved. Sign out and delete it?')) return;
-  ['token', 'method', 'state', 'note'].forEach(store.del);
-  $('note').value = ''; $('before').textContent = $('after').textContent = 'Nothing yet';
-  checks(); say('Signed out on this device.');
-});
-document.addEventListener('visibilitychange', () => { if (!document.hidden) checks(); });
-
-const back = comeBackFromGoogle();
-if (!CLIENT_ID) say('The page works. Google sign-in is not set up yet.');
-else { say(back || (token() ? 'Signed in.' : 'Ready. Please sign in.')); loadPopup(); }
-checks();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

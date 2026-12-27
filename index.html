@@ -3,10 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; img-src 'self'; connect-src 'self' https://sheets.googleapis.com https://www.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
-<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self' https://sheets.googleapis.com https://www.googleapis.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#14231f">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Jarvis">
@@ -18,28 +19,10 @@
 <script type="module" src="app.js"></script>
 </head>
 <body>
-<header><h1>Jarvis</h1><p>Test page</p></header>
-<main>
-  <p id="message" role="status">Loading…</p>
-  <section>
-    <h2>1. Sign in</h2>
-    <button id="pick" class="main">Sign in and pick the test Sheet</button>
-    <button id="signin">Sign in again (method A)</button>
-    <button id="popup">Sign in again (method B)</button>
-  </section>
-  <section>
-    <h2>2. Read and change one row</h2>
-    <label for="note">New note</label>
-    <input id="note" maxlength="200" autocomplete="off" placeholder="Type anything">
-    <button id="save" class="main">Save to the Sheet</button>
-    <button id="read">Read the Sheet</button>
-    <dl><dt>Before</dt><dd id="before">Nothing yet</dd><dt>Now in the Sheet</dt><dd id="after">Nothing yet</dd></dl>
-  </section>
-  <section>
-    <h2>3. Checks</h2>
-    <ul id="checks"></ul>
-    <button id="signout">Sign out on this device</button>
-  </section>
-</main>
+<nav id="nav" aria-label="Main"></nav>
+<main id="main"></main>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="sheet"></dialog>
+<noscript>Jarvis needs JavaScript.</noscript>
 </body>
 </html>
