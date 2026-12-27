@@ -6,7 +6,7 @@ import { makeLearn } from './lib/learn.js';
 import { makeSpectrum } from './lib/spectrum.js';
 import * as F from './lib/files.js';
 import { TRACKER_NAME } from './config.js';
-import { now, readDate, passed, iso, nice, short, weekday, long, clock, quickAdd } from './lib/dates.js';
+import { now, readDate, passed, iso, nice, short, weekday, long, clock, stamp, quickAdd } from './lib/dates.js';
 
 const { state } = S;
 const $ = id => document.getElementById(id);
@@ -331,10 +331,16 @@ function jobsPage() {
 const learn = makeLearn({ h, icon, segs, group, rows: () => S.view('Learn'), ask: (s, words) => chat.about(s, words),
   save: (l, set, fresh) => S.change([logged(fresh ? 'add' : 'edit', 'Learn', l.id, fresh ? { id: l.id, lesson: l.title, ...set } : set, `Finished lesson: ${l.title}, score ${set.score}`)]).catch(() => toast('This device could not store your score.')) });
 
-const files = F.makeFiles({ h, icon, page, group, openSheet, closeSheet, toast, field, redraw: () => render(), ask: (s, words) => chat.about(s, words), hidden: [S.HUB_NAME, TRACKER_NAME] });
-const spectrum = makeSpectrum({ h, icon, group, page, openSheet, closeSheet, toast, bismillah, redraw: () => render(), ask: (s, words) => chat.about(s, words), hasTask: id => S.view('Tasks').some(t => t.key === id), myFiles: F.list, exportFile: F.asPdf,
+const files = F.makeFiles({ h, icon, page, group, openSheet, closeSheet, toast, field, redraw: () => render(), ask: (s, words) => chat.about(s, words), hidden: [S.HUB_NAME, TRACKER_NAME], handIn: (w, f) => spectrum.handInFile(w, f) });
+// Keeps the latest Spectrum news in the hub Sheet, so Claude can read it without your Spectrum sign-in.
+const feed = async o => {
+  const cut = (t, n) => (t.length > n ? t.slice(0, n) + '...' : t), at = s => stamp(s * 1000), line = t => t.replace(/\s+/g, ' ').trim(), old = new Map(S.view('Spectrum').map(r => [r.key, r.v]));
+  const now2 = o ? { deadlines: o.due.map(e => `${at(e.at)} | ${line(e.course)} | ${line(e.name)}`).join('\n') || 'None', news: o.news.map(x => `${at(x.at)} | ${line(x.course || 'Spectrum')} | ${line(x.title)}${x.by ? ` | ${line(x.by)}` : ''}\n${cut(x.text, 900)}`).join('\n\n') || 'None', courses: o.courses.filter(c => !c.end || c.end * 1000 > Date.now()).map(c => `${line(c.code)} | ${line(c.name)}`).join('\n') || 'None' } : { deadlines: '', news: '', courses: '' };
+  await S.change(Object.entries(now2).map(([id, t]) => [id, cut(t, 20000).trim()]).filter(([id, t]) => (old.get(id)?.text ?? '').trim() !== t || (o && Date.now() - Date.parse((old.get(id)?.['checked at'] || '2000-01-01 00:00').replace(' ', 'T') + ':00+08:00') > 36e5)).map(([id, t]) => ({ kind: 'add', tab: 'Spectrum', key: id, set: { id, text: t, 'checked at': stamp() }, quiet: true })));
+};
+const spectrum = makeSpectrum({ feed, h, icon, group, page, openSheet, closeSheet, toast, bismillah, redraw: () => render(), ask: (s, words) => chat.about(s, words), hasTask: id => S.view('Tasks').some(t => t.key === id), myFiles: F.list, exportAs: F.exportAs, linkFile: F.link, startDoc: async (name, kind, work) => { const f = await F.create(name, kind, work); closeSheet(true); location.hash = `#${kind}/${f.id}`; },
   addTasks: list => S.change(list.map(t => logged('add', 'Tasks', t.id, { id: t.id, 'project id': '', title: t.title, 'due date': t.due, priority: 'Normal', done: 'FALSE' }, `Added task from Spectrum: ${t.title}`))).then(() => toast(`Added ${list.length} task${list.length > 1 ? 's' : ''}`), () => toast('This device could not store the tasks.')),
-  toDrive: async (file, kind) => { const r = await F.upload(file, kind); if (kind) { closeSheet(true); location.hash = `#${kind === 'document' ? 'doc' : 'sheet'}/${r.id}`; } } });
+  toDrive: async (file, kind, work) => { const r = await F.upload(file, kind, work); if (kind) { closeSheet(true); location.hash = `#${kind === 'document' ? 'doc' : 'sheet'}/${r.id}`; } } });
 const morePage = () => page('More', null, h('div', { class: 'starts' }, [['spectrum', 'Spectrum', 'cap'], ['files', 'Docs and Sheets', 'grid'], ['learn', 'Learn', 'learn']].map(([k, t, i], n) => h('a', { class: 'tile ' + (n ? 'glass' : 'next'), href: '#' + k, id: 'more-' + k }, icon(i), h('b', {}, t)))), h('section', {}, h('h2', {}, 'Colour'), colours()));
 
 let lastView = '';
@@ -360,7 +366,7 @@ addEventListener('hashchange', () => (document.startViewTransition && !calm() ? 
 if (!g.token()) state.status = navigator.onLine ? 'signin' : 'offline';
 await chat.load(); render(); if (back) toast(back);
 aiBack?.then(m => { chat.show(); toast(m); });
-S.start();
+S.start(); spectrum.wake(); document.addEventListener('visibilitychange', () => { if (!document.hidden) spectrum.wake(); });
 navigator.storage?.persist?.();
 setInterval(() => { if (!document.hidden && !sheet.open && !g.token() && state.status === 'idle') { state.status = 'signin'; render(); } }, 5000);
 if ('serviceWorker' in navigator) {
