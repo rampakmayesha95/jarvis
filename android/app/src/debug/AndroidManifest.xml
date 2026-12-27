@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only in the test build that runs on a pretend tablet. It is never in the app you install. -->
+    <application android:usesCleartextTraffic="true">
+        <receiver android:name=".Rig" android:exported="true"><intent-filter><action android:name="jarvis.RIG" /></intent-filter></receiver>
+        <service android:name=".RigEar" android:exported="true"><intent-filter><action android:name="android.speech.RecognitionService" /></intent-filter></service>
+    </application>
+</manifest>

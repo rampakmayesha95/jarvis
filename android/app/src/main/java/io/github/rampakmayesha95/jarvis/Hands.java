@@ -66,7 +66,7 @@ public class Hands extends AccessibilityService {
         return String.join(", ", s);
     }
 
-    String textOf(String id) { AccessibilityNodeInfo r = screen(); if (r == null) return ""; List<AccessibilityNodeInfo> l = r.findAccessibilityNodeInfosByViewId(id); return l.isEmpty() ? "" : label(l.get(0)); }
+    String textOf(String id) { for (AccessibilityNodeInfo n : all()) if (id.equals(n.getViewIdResourceName())) return label(n); return ""; }
 
     /** The thing on the screen that you most likely mean by these words. Sure means it only answers when there is little doubt. */
     AccessibilityNodeInfo target(String words, boolean sure) {
@@ -113,8 +113,7 @@ public class Hands extends AccessibilityService {
         Rect r = box(n);
         if (r.isEmpty() || r.left < 0 || r.top < 0) return false;
         Path p = new Path(); p.moveTo(r.exactCenterX(), r.exactCenterY());
-        lastDrag = android.os.SystemClock.elapsedRealtime();
-        return dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, 700)).build(), null, null);
+        return finger(p, 700);
     }
 
     boolean tap(AccessibilityNodeInfo n) {
@@ -124,9 +123,8 @@ public class Hands extends AccessibilityService {
         n.getBoundsInScreen(r);
         if (r.isEmpty() || r.left < 0 || r.top < 0) return false;
         Path p = new Path();
-        lastDrag = android.os.SystemClock.elapsedRealtime();
         p.moveTo(r.exactCenterX(), r.exactCenterY());
-        return dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null);
+        return finger(p, 60);
     }
 
     interface Done { void done(boolean ok); }
@@ -231,7 +229,7 @@ public class Hands extends AccessibilityService {
         ui.postDelayed(() -> {
             if (took && !places(n).equals(before)) { ok.run(); return; }
             if (!swipe(box(n), way, floor)) { no.run(); return; }
-            ui.postDelayed(() -> { if (!places(n).equals(before)) ok.run(); else no.run(); }, 900);
+            lifted(0, () -> { if (!places(n).equals(before)) ok.run(); else no.run(); });
         }, took ? 500 : 0);
     }
 
@@ -245,12 +243,29 @@ public class Hands extends AccessibilityService {
         return drag(p);
     }
 
-    boolean drag(Path p) { lastDrag = android.os.SystemClock.elapsedRealtime(); return dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 350)).build(), null, null); }
+    boolean drag(Path p) { return finger(p, 350); }
 
     /* ---------- typing ---------- */
 
     private static final java.util.regex.Pattern DOOR = java.util.regex.Pattern.compile("(?i)\\b(type|message|write|search|ask|comment|reply|note|cari|telusuri|ketik|pesan|tulis|komentar|balas)\\b");
-    long lastDrag; // when Jarvis itself last touched the screen
+    private volatile long downAt = -1, upAt = -1; // when Jarvis itself last touched the screen, and when that ended
+    private volatile int fingers;
+
+    /** Every touch Jarvis makes goes through here, so it can be told apart from yours. */
+    private boolean finger(Path p, long ms) {
+        int me = ++fingers; downAt = android.os.SystemClock.uptimeMillis(); upAt = -1;
+        boolean ok = dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, ms)).build(), new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription g) { end(); }
+            @Override public void onCancelled(GestureDescription g) { end(); }
+            private void end() { if (me == fingers) upAt = android.os.SystemClock.uptimeMillis(); }
+        }, null);
+        if (!ok) upAt = downAt; else ui.postDelayed(() -> { if (me == fingers && upAt < 0) upAt = android.os.SystemClock.uptimeMillis(); }, ms + 3000); // in case Android never says it ended
+        return ok;
+    }
+    /** Whether a touch at that moment was Jarvis's own. A slow tablet reports touches late, so it goes by when they happened. */
+    boolean mine(long when) { return downAt >= 0 && when >= downAt - 50 && (upAt < 0 || when <= upAt + 250); }
+    /** Goes on once its own finger is off the screen and the page had a moment to move. */
+    private void lifted(int tries, Runnable then) { ui.postDelayed(() -> { if (upAt < 0 && tries < 20) lifted(tries + 1, then); else ui.postDelayed(then, 450); }, 150); }
 
     private static boolean canType(AccessibilityNodeInfo n) { return n.isEditable() && n.isEnabled() && !n.isPassword(); }
 
@@ -317,15 +332,36 @@ public class Hands extends AccessibilityService {
         return true;
     }
 
-    boolean inChat() { AccessibilityNodeInfo f = field("message"); return Calls.WHATSAPP.equals(app()) && f != null && (named(f, "message") || named(f, "pesan")); }
+    boolean inChat() { return Calls.WHATSAPP.equals(app()) && writing() != null; }
 
     /** Whether the chat with this name is already the open one: its name sits at the top, above the message box. */
-    boolean chatOpen(String who) {
-        AccessibilityNodeInfo f = field("message"), r = screen();
-        if (f == null || r == null || !named(f, "message") && !named(f, "pesan")) return false;
+    boolean chatOpen(String who) { return !chatName(who).isEmpty(); }
+
+    /** The name at the top of the open chat when it fits the one you said, also when it was heard a little wrong. Empty when another chat, or none, is open. */
+    String chatName(String who) {
+        AccessibilityNodeInfo f = writing(), r = screen();
+        if (f == null || r == null) return "";
         Rect m = box(f), whole = box(r);
-        for (AccessibilityNodeInfo n : all()) { Rect b = box(n); if (b.top < whole.top + whole.height() * .14 && b.right > m.left && b.bottom < m.top && fit(Command.plain(who), Command.plain(label(n))) >= 60) return true; }
-        return false;
+        for (AccessibilityNodeInfo n : all()) { Rect b = box(n); if (b.top < whole.top + whole.height() * .14 && b.right > m.left && b.bottom < m.top && fit(Command.plain(who), Command.plain(label(n))) >= 45) return label(n); }
+        return "";
+    }
+
+    /** The box where a chat message goes. Never a search box. */
+    AccessibilityNodeInfo writing() { AccessibilityNodeInfo f = field("message"); return f != null && (named(f, "message") || named(f, "pesan") || String.valueOf(f.getViewIdResourceName()).endsWith(":id/entry")) ? f : null; }
+
+    /** The chat with this name in the list. The name itself has to fit, not the words of a message under it. */
+    AccessibilityNodeInfo chatRow(String who) {
+        String w = Command.plain(who); AccessibilityNodeInfo best = null; int top = 44;
+        for (AccessibilityNodeInfo n : all()) {
+            CharSequence c = n.getText() != null ? n.getText() : n.getContentDescription();
+            if (c == null || n.isEditable() || c.length() > 60) continue;
+            AccessibilityNodeInfo row = n; while (row != null && !row.isClickable()) row = row.getParent();
+            if (row == null) continue;
+            if (row != n && box(n).top > box(row).top + box(row).height() * .45) continue; // the lower line is the last message, not the name
+            int v = fit(w, Command.plain(c.toString()));
+            if (v > top) { top = v; best = n; }
+        }
+        return best;
     }
 
     int boxes() { int n = 0; for (AccessibilityNodeInfo x : all()) if (canType(x)) n++; return n; }
@@ -368,6 +404,9 @@ public class Hands extends AccessibilityService {
     /** The thing with that number, if the same app is still in front and it is still there. */
     AccessibilityNodeInfo number(int i) { if (i < 1 || i > seen.size() || !app().equals(seenApp)) return null; AccessibilityNodeInfo n = seen.get(i - 1); return n.refresh() ? n : null; }
     static String name(AccessibilityNodeInfo n) { String t = label(n); return t.isEmpty() ? inside(n) : t; }
+
+    /** Forgets what Android remembered about the screen, so the next look is a new one. */
+    void fresh() { if (android.os.Build.VERSION.SDK_INT >= 33) try { clearCache(); } catch (RuntimeException ignored) { } }
 
     /** Waits until the screen stops changing, so the next step sees the finished page. */
     void settle(Runnable then) { settle("", 0, then); }
@@ -429,8 +468,7 @@ public class Hands extends AccessibilityService {
     }
     boolean poke(android.graphics.Point p, boolean hold) {
         Path w = new Path(); w.moveTo(p.x, p.y);
-        lastDrag = android.os.SystemClock.elapsedRealtime();
-        return dispatchGesture(new android.accessibilityservice.GestureDescription.Builder().addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(w, 0, hold ? 700 : 60)).build(), null, null);
+        return finger(w, hold ? 700 : 60);
     }
 
     /** Loads the page again: a refresh button if there is one, otherwise pulling the main list down from its top. */

@@ -51,7 +51,9 @@ final class Mind {
     synchronized void lately(String what) { lately.add(what); while (lately.size() > 6) lately.remove(0); }
     private synchronized String caughtUp() { if (lately.isEmpty()) return ""; String s = "(Since we last talked, I did these for them: " + String.join("; ", lately) + ".)\n"; lately.clear(); return s; }
     /** Models that were busy or slow a moment ago, and when to try them again. */
-    private final java.util.Map<String, Long> tired = new java.util.HashMap<>();
+    private final java.util.Map<String, Long> tired = new java.util.concurrent.ConcurrentHashMap<>();
+    /** True when every free model is busy or used up. */
+    boolean worn() { long now = System.currentTimeMillis(); for (String m : FREE) if (tired.getOrDefault(m, 0L) <= now) return false; return true; }
     /** Opens the connection early, so the first answer doesn't wait for it. It doesn't use up a message. */
     void warm() { new Thread(() -> check(box.getString("key", "")), "warm").start(); }
     static boolean ready(Context c) { return !box(c).getString("key", "").isEmpty(); }

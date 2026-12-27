@@ -71,6 +71,7 @@ public class MainActivity extends Activity {
         if (BuildConfig.HANDS) row("Jarvis hands", "To see the screen and tap", Hands.on != null, this::hands);
 
         mind();
+        brain();
         takeover();
         sound();
         head("Try it");
@@ -191,6 +192,43 @@ public class MainActivity extends Activity {
         page.addView(p);
     }
 
+    /** Its own brain, which runs on the tablet. */
+    private void brain() {
+        head("Its own brain");
+        LinearLayout p = Look.panel(this); p.setOrientation(LinearLayout.VERTICAL);
+        android.content.SharedPreferences box = Mind.box(this);
+        LinearLayout a = new LinearLayout(this); a.setPadding(0, Look.dp(this, 12), 0, 0);
+        boolean here = Local.here(this), on = box.getBoolean("local", true), going = box.getLong("fetch", -1) >= 0;
+        p.addView(set(Look.text(this, 15, Look.INK), !here ? "Give Jarvis a brain on this tablet" : on ? "It thinks on this tablet" : "Its own brain is off"));
+        TextView now = Look.text(this, 13, Look.SOFT); now.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); p.addView(now);
+        if (here) {
+            now.setText(Local.trouble.isEmpty() ? "Free, no daily limit, and what you say stays here. It does the everyday things. Gemini still does jobs on the screen." : Local.trouble);
+            if (on) add(a, "Test its speed", false, () -> { now.setText("Waking it up. This can take a while the first time."); speed(now); });
+            add(a, on ? "Turn off" : "Turn on", !on, () -> { Local.trouble = ""; box.edit().putBoolean("local", !on).apply(); if (on) new Thread(Local::close).start(); draw(); });
+            add(a, "Delete it", false, () -> new AlertDialog.Builder(this).setTitle("Delete its brain?").setMessage("This frees 2.5 GB. You can download it again later.").setPositiveButton("Delete", (d, w) -> { new Thread(() -> { Local.delete(this); runOnUiThread(this::draw); }).start(); }).setNegativeButton("Keep it", null).show());
+        } else if (going) { follow(now); add(a, "Stop the download", false, () -> { Local.cancel(this); draw(); }); }
+        else {
+            String no = Local.unfit(this);
+            now.setText(!no.isEmpty() ? no : (Local.trouble.isEmpty() ? "" : Local.trouble + " ") + "A free 2.5 GB download over Wi-Fi, once. After that it works without internet, has no daily limit, and what you say to it stays here.");
+            if (no.isEmpty()) add(a, "Download it", true, () -> { Local.download(this); draw(); });
+        }
+        p.addView(a); page.addView(p);
+    }
+    private void follow(TextView now) {
+        String s = Local.progress(this, () -> runOnUiThread(() -> { if (!isDestroyed()) draw(); }));
+        now.setText(s);
+        if (Mind.box(this).getLong("fetch", -1) < 0) { draw(); return; }
+        now.postDelayed(() -> { if (now.isAttachedToWindow()) follow(now); }, 1500);
+    }
+    private void speed(TextView now) {
+        Local.wake(getApplicationContext());
+        new Thread(() -> {
+            for (int i = 0; i < 120 && Local.loading; i++) android.os.SystemClock.sleep(500);
+            String s; try { Local.Answer x = Local.think("what is a primary key"), y = Local.think("turn the volume down a bit"); s = String.format(java.util.Locale.US, "A command takes %.1f s and an answer %.1f s. It said: %s", y.seconds, x.seconds, x.words); Log.add("Own brain speed: command " + y.seconds + " s, answer " + x.seconds + " s"); } catch (Throwable e) { s = Local.trouble.isEmpty() ? "It isn't awake yet. Try again in a moment." : Local.trouble; }
+            String t = s; runOnUiThread(() -> now.setText(t));
+        }).start();
+    }
+
     private void hands() {
         new AlertDialog.Builder(this).setTitle("Let Jarvis see and tap?")
             .setMessage(getString(R.string.hands_about) + "\n\nOn the next page, tap Installed apps, then Jarvis hands, and turn it on.\n\nIf Android says the setting is restricted: open Settings, Apps, Jarvis test, tap the three dots at the top, choose Allow restricted settings, then try again.")
@@ -210,7 +248,8 @@ public class MainActivity extends Activity {
         String w; try { w = getPackageManager().getPackageInfo(Calls.WHATSAPP, 0).versionName; } catch (PackageManager.NameNotFoundException e) { w = "not installed"; }
         return "Jarvis " + (BuildConfig.HANDS ? "test" : "lite") + " " + BuildConfig.VERSION_NAME + "\n" + Build.MANUFACTURER + " " + Build.MODEL + ", Android " + Build.VERSION.RELEASE + "\nRAM: " + Math.round(m.totalMem / 1e9) + " GB, chip: " + (Build.VERSION.SDK_INT >= 31 ? Build.SOC_MODEL : Build.HARDWARE)
             + "\nSpeech service: " + (SpeechRecognizer.isRecognitionAvailable(this) ? "yes" : "no") + (Build.VERSION.SDK_INT >= 31 ? ", offline: " + (SpeechRecognizer.isOnDeviceRecognitionAvailable(this) ? "yes" : "no") : "") + "\nWhatsApp: " + w
-            + "\nMicrophone " + has(Manifest.permission.RECORD_AUDIO) + ", over apps " + Settings.canDrawOverlays(this) + ", contacts " + has(Manifest.permission.READ_CONTACTS) + ", hands " + (Hands.on != null) + "\n\n" + Log.all();
+            + "\nMicrophone " + has(Manifest.permission.RECORD_AUDIO) + ", over apps " + Settings.canDrawOverlays(this) + ", contacts " + has(Manifest.permission.READ_CONTACTS) + ", hands " + (Hands.on != null)
+            + "\nOwn brain: " + (!Local.here(this) ? "not downloaded" : !Mind.box(this).getBoolean("local", true) ? "off" : Local.ready() ? "awake" : "asleep") + (Local.trouble.isEmpty() ? "" : ", " + Local.trouble) + ", free memory " + Math.round(m.availMem / 1e8) / 10.0 + " GB\n\n" + Log.all();
     }
 
     private static TextView set(TextView t, String s) { t.setText(s); return t; }

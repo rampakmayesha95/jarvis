@@ -38,7 +38,7 @@ public class TakeoverTest {
     private ServiceController<JarvisService> c;
     private Fake h;
     private ServerSocket s;
-    private AccessibilityNodeInfo message, search;
+    private AccessibilityNodeInfo message, search, row;
 
     private AccessibilityNodeInfo node(AccessibilityNodeInfo parent, String text, String about, int l, int t, int r, int b, boolean click) {
         AccessibilityNodeInfo n = AccessibilityNodeInfo.obtain(); n.setText(text); n.setContentDescription(about); n.setBoundsInScreen(new Rect(l, t, r, b)); n.setVisibleToUser(true); n.setEnabled(true); n.setClickable(click); n.setPackageName("com.whatsapp");
@@ -59,7 +59,7 @@ public class TakeoverTest {
         h.root = node(null, "", "", 0, 0, 2560, 1600, false);
         node(h.root, "", "Communities", 0, 600, 90, 660, true);
         search = node(h.root, "Ask Meta AI or Search", "", 200, 200, 1000, 280, true);
-        AccessibilityNodeInfo row = node(h.root, "", "", 180, 900, 1010, 1040, true);
+        row = node(h.root, "", "", 180, 900, 1010, 1040, true);
         node(row, "bagas sunday football", "", 300, 910, 800, 950, false); node(row, "bagas reacted to Video", "", 300, 970, 800, 1010, false);
         AccessibilityNodeInfo file = node(h.root, "", "", 180, 1100, 1010, 1240, true); file.setLongClickable(true); node(file, "jarvis-lite.apk", "", 300, 1110, 800, 1150, false);
         node(h.root, "terserah", "", 1050, 1180, 1200, 1220, false);
@@ -96,7 +96,7 @@ public class TakeoverTest {
     private int number(String t) { for (String l : h.look().split("\n")) if (l.contains(t)) return Integer.parseInt(l.split(" ")[0]); throw new AssertionError(t); }
 
     @Test public void tapsWhatYouNameWithoutGemini() {
-        String[][] all = {{"open communities", "tap Communities"}, {"search", "tap Ask Meta AI or Search"}, {"open search", "tap Ask Meta AI or Search"}, {"Open Bagas", "tap "}, {"open bagas's chat", "tap "}, {"communities", "tap Communities"}, {"hold jarvis light apk", "hold "}};
+        String[][] all = {{"open communities", "tap Communities"}, {"search", "tap Ask Meta AI or Search"}, {"open search", "tap Ask Meta AI or Search"}, {"Open Bagas", "tap "}, {"open bagas's chat", "tap "}, {"communities", "tap Communities"}, {"take me to communities", "tap Communities"}, {"hold jarvis light apk", "hold "}};
         for (String[] a : all) { hear(a[0]); assertEquals(a[0] + Log.all(), Arrays.asList(a[1]), did); }
         assertTrue("Gemini was never asked", asked.isEmpty());
     }
@@ -118,7 +118,7 @@ public class TakeoverTest {
         app("Spotify", "com.spotify.music"); app("Settings", "set"); app("YouTube Music", "ytm"); app("Chrome", "chrome");
         String[][] all = {{"play Mr lover Man on spotify", "PLAY_FROM_SEARCH com.spotify.music .*mr lover man.*"}, {"open spotify and play blinding lights", "PLAY_FROM_SEARCH com.spotify.music.*blinding lights.*"}, {"putar hindia di youtube music", "PLAY_FROM_SEARCH ytm.*hindia.*"}, {"play lofi on youtube", "youtube.com/results.*lofi"},
             {"set a timer for 10 minutes", "SET_TIMER.*600.*"}, {"five minute timer", "SET_TIMER.*300.*"}, {"half an hour timer", "SET_TIMER.*1800.*"}, {"set an alarm for 7:30 am", "SET_ALARM.*"}, {"pasang alarm jam 6 pagi", "SET_ALARM.*"}, {"search for SQL joins on youtube", "youtube.com/results.*sql%20joins"}, {"google best laptops for students", "google.com/search.*best%20laptops"}, {"navigate to KLCC", "maps.*klcc"},
-            {"open github.com", "https://github.com"}, {"open wifi settings", "WIFI_SETTINGS"}, {"open bluetooth settings", "BLUETOOTH_SETTINGS"}, {"open YouTube", "MAIN"}, {"buka youtube", "MAIN"}, {"can you open Chrome for me", "MAIN"}, {"launch settings", "MAIN"}};
+            {"open github.com", "https://github.com"}, {"open wifi settings", "WIFI_SETTINGS"}, {"open bluetooth settings", "BLUETOOTH_SETTINGS"}, {"open YouTube", "MAIN"}, {"buka youtube", "MAIN"}, {"can you open Chrome for me", "MAIN"}, {"launch settings", "MAIN"}, {"take me to my settings app", "MAIN"}, {"take me to youtube", "MAIN"}, {"take me to the airport", "maps.*airport"}};
         StringBuilder bad = new StringBuilder();
         for (String[] a : all) { opened(); hear(a[0]); String o = opened(); if (!java.util.regex.Pattern.compile(a[1]).matcher(o).find()) bad.append(a[0]).append(" -> ").append(o).append('\n'); c.get().cancel(); }
         for (String w : new String[]{"screenshot this", "show my notifications", "recent apps", "go back", "go home", "volume up", "mute", "pause", "next song", "resume", "open quick settings", "tap communities", "press communities", "click on search", "type hello", "ketik halo semua", "bagas sunday football"}) { int n = asked.size(); hear(w); if (asked.size() > n) bad.append(w).append(" -> asked Gemini\n"); c.get().cancel(); }
@@ -235,10 +235,56 @@ public class TakeoverTest {
         answers.add(part("{\"text\":\"Halo.\"}")); c.get().heard("aku mau belajar apa dulu ya"); until(() -> asked.size() == 2); assertTrue(asked.get(1).contains("(Answer in Indonesian.)"));
     }
 
-    @Test public void findsTheChatWithoutContacts() throws Exception {
+    /** Contacts off, and tapping the chat really opens it. */
+    private void chats() {
         shadowOf(app).denyPermissions(android.Manifest.permission.READ_CONTACTS); Mind.box(app).edit().putBoolean("takeover", true).commit();
-        answers.add(call("whatsapp_message", "\"name\":\"Bagus\"")); did.clear(); c.get().heard("text bagus"); // heard a little wrong
-        until(() -> Log.all().contains("What should I say to Bagus, boss?")); assertTrue(did.toString(), did.contains("tap bagas sunday football") || did.contains("tap ")); assertFalse(Log.all().contains("not allowed"));
+        AccessibilityNodeInfo top = node(h.root, "wulan", "", 1100, 60, 1500, 110, false);
+        shadowOf(row).setOnPerformActionListener((a, x) -> { did.add("opened bagas"); top.setText("bagas sunday football"); return true; });
+        did.clear();
+    }
+
+    @Test public void findsTheChatWithoutContacts() throws Exception {
+        chats(); c.get().heard("text bagus"); // heard a little wrong
+        until(() -> Log.all().contains("What should I say to bagas sunday football, boss?")); assertTrue(did.toString(), did.contains("opened bagas")); assertTrue("no Gemini needed", asked.isEmpty());
+    }
+
+    @Test public void theAnswerIsWrittenAndNotObeyed() throws Exception {
+        chats(); c.get().heard("text bagas"); until(() -> Log.all().contains("What should I say")); pass(4000);
+        c.get().heard("communities"); // also the name of a button on the screen
+        until(() -> Log.all().contains("Send \u201ccommunities\u201d to bagas sunday football?")); assertTrue(did.toString(), did.contains("type communities")); assertFalse(did.toString(), did.contains("tap Communities")); assertFalse(did.contains("tap Send"));
+        c.get().answer(true); until(() -> did.contains("tap Send"));
+    }
+
+    @Test public void neverWritesInTheWrongChat() throws Exception {
+        chats(); AccessibilityNodeInfo other = node(h.root, "", "", 180, 300, 1010, 440, true); node(other, "Football", "", 300, 310, 800, 350, false); node(other, "rani: see you there", "", 300, 390, 800, 430, false);
+        c.get().heard("text rani"); until(() -> Log.all().contains("Writing to rani")); assertFalse(did.toString(), did.toString().contains("tap ,") || did.contains("opened bagas")); assertFalse(Log.all().contains("What should I say"));
+    }
+
+    @Test public void callsSomeoneWhoIsOnlyInWhatsApp() throws Exception {
+        chats(); AccessibilityNodeInfo ring = node(h.root, "", "Voice call", 2200, 50, 2260, 110, true); c.get().heard("call bagas"); until(() -> Log.all().contains("Calling bagas sunday football on WhatsApp. Okay?")); assertFalse(did.contains("tap Voice call"));
+        c.get().answer(true); until(() -> did.contains("tap Voice call"));
+    }
+
+    /** Android reports Jarvis's own button presses as a touch without a finger. That must never stop its job. */
+    @Test public void itsOwnPressIsNotYourFinger() {
+        android.view.MotionEvent.PointerProperties p = new android.view.MotionEvent.PointerProperties(); android.view.MotionEvent.PointerCoords k = new android.view.MotionEvent.PointerCoords();
+        for (int t : new int[]{android.view.MotionEvent.TOOL_TYPE_UNKNOWN, android.view.MotionEvent.TOOL_TYPE_FINGER, android.view.MotionEvent.TOOL_TYPE_STYLUS}) {
+            p.toolType = t; android.view.MotionEvent e = android.view.MotionEvent.obtain(1, 1, android.view.MotionEvent.ACTION_OUTSIDE, 1, new android.view.MotionEvent.PointerProperties[]{p}, new android.view.MotionEvent.PointerCoords[]{k}, 0, 0, 1, 1, 0, 0, 0, 0);
+            assertEquals(t != android.view.MotionEvent.TOOL_TYPE_UNKNOWN, JarvisService.finger(e));
+        }
+    }
+
+    @Test public void theSmallBrainsMistakesAreCaught() throws Exception {
+        assertFalse(Command.shares("text Wulan", "Hello", "Wulan")); assertTrue(Command.shares("tell Ibu I'm home", "I'm home", "Ibu"));
+        for (String x : new String[]{"I will set an alarm for you.", "Volume up.", "Okay boss, opening your email."}) assertTrue(x, Local.CLAIM.matcher(x).find());
+        for (String x : new String[]{"A primary key identifies each row.", "You're welcome, boss.", "I'm fine, just a little bored."}) assertFalse(x, Local.CLAIM.matcher(x).find());
+        java.util.Map<String, Object> m = new java.util.HashMap<>(); m.put("seconds", new com.google.gson.JsonPrimitive(300.0)); m.put("name", new com.google.gson.JsonPrimitive("Ibu")); m.put("video", true); m.put("minute", 5.0);
+        org.json.JSONObject a = Local.plain(m); assertEquals(300, a.getInt("seconds")); assertEquals("Ibu", a.getString("name")); assertTrue(a.getBoolean("video")); assertEquals("5", a.getString("minute"));
+    }
+
+    @Test public void knowsAPersonFromAThing() {
+        for (String[] x : new String[][]{{"text my friend Test", "test"}, {"message Rani", "rani"}, {"send a message to Dr Lim", "dr lim"}, {"whatsapp Kos Mates", "kos mates"}, {"kirim pesan ke Ibu", "ibu"}}) assertEquals(x[0], x[1], Command.friend(x[0]));
+        for (String x : new String[]{"text him", "text size", "message me later", "text Rani that I'm late", "open messages", "messages", "text back"}) assertNull(x, Command.friend(x));
     }
 
     @Test public void takesTheGuessThatMakesSense() {
