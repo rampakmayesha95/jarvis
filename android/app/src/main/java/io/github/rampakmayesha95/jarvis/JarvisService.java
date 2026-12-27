@@ -269,7 +269,11 @@ public class JarvisService extends Service {
         }
         if (h.screen() == null) { say("I stay out of this app.", this::more); return; }
         switch (c.kind) {
-            case DOWN: case UP: { int mine = turn; boolean down = c.kind == Command.Kind.DOWN; h.scroll(down, floor(), ok -> { Log.add("Scroll: " + (ok ? "worked" : "nothing moved")); if (mine != turn) return; if (ok) more(); else say(down ? "It won't go down any further." : "It won't go up any further.", this::more); }); return; }
+            case DOWN: case UP: case LEFT: case RIGHT: {
+                int mine = turn; Hands.Way way = Hands.Way.valueOf(c.kind.name());
+                h.scroll(way, c.what, c.allTheWay, floor(), ok -> { Log.add("Scroll: " + (ok ? "worked" : "nothing moved")); if (mine != turn) return; if (ok) more(); else say("It won't go any further that way.", this::more); });
+                return;
+            }
             case READ: case MORE: {
                 List<String> w = h.words(80);
                 Log.add("Could read the screen: " + w.size() + " items");
@@ -418,8 +422,8 @@ public class JarvisService extends Service {
     private String onScreen(int mine, String name, JSONObject args) {
         if (name.equals("move_screen") && args.optString("action").startsWith("scroll")) {
             java.util.concurrent.CompletableFuture<Boolean> r = new java.util.concurrent.CompletableFuture<>();
-            ui.post(() -> { if (mine != turn || Hands.on == null) r.complete(false); else Hands.on.scroll(args.optString("action").equals("scroll_down"), floor(), r::complete); });
-            try { return r.get(15, TimeUnit.SECONDS) ? "Scrolled." : "Nothing moved. It may be at the end, or Jarvis hands is off."; } catch (Exception e) { return "That failed."; }
+            ui.post(() -> { if (mine != turn || Hands.on == null) r.complete(false); else Hands.on.scroll(Hands.Way.valueOf(args.optString("action").substring(7).toUpperCase(Locale.ROOT)), args.optString("where"), args.optBoolean("all_the_way"), floor(), r::complete); });
+            try { return r.get(30, TimeUnit.SECONDS) ? "Scrolled." : "Nothing moved. It may be at the end, or Jarvis hands is off."; } catch (Exception e) { return "That failed."; }
         }
         FutureTask<String> f = new FutureTask<>(() -> mine != turn ? "Stopped" : use(name, args));
         ui.post(f);

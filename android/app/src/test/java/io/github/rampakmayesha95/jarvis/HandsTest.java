@@ -29,7 +29,8 @@ public class HandsTest {
     }
     private final Fake h = Robolectric.buildService(Fake.class).get();
     private Boolean result;
-    private void go(boolean down, int floor) { result = null; h.scroll(down, floor, ok -> result = ok); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(12)); }
+    private void go(boolean down, int floor) { go(down ? "scroll down" : "scroll up", floor); }
+    private void go(String said, int floor) { Command c = Command.parse(said); result = null; h.scroll(Hands.Way.valueOf(c.kind.name()), c.what, c.allTheWay, floor, ok -> result = ok); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(40)); }
 
     @Test public void movesTheBigListNotTheFirstOne() {
         h.root = node(null, "", 0, 0, 2000, 1250, false);
@@ -62,6 +63,35 @@ public class HandsTest {
     @Test public void saysSoWhenNothingMoves() { h.root = node(null, "", 0, 0, 2000, 1250, false); node(node(h.root, "", 0, 0, 2000, 1170, true), "x", 0, 0, 50, 50, false); go(true, 830); assertFalse(result); }
 
     @Test public void staysOutOfBanks() { h.root = node(null, "", 0, 0, 2000, 1250, true); h.root.setPackageName("com.maybank2u.life"); go(true, 830); assertFalse(result); assertTrue(h.swipes.isEmpty()); }
+
+    /** A video page: comments on the left, a bigger list of videos on the right, and a row of filters. */
+    private final List<String> used = new ArrayList<>();
+    private AccessibilityNodeInfo part(AccessibilityNodeInfo p, String name, String text, int l, int t, int r, int b) {
+        AccessibilityNodeInfo n = node(p, "", l, t, r, b, true), x = node(n, text, l + 5, t + 5, r - 5, t + 50, false);
+        shadowOf(n).setOnPerformActionListener((a, z) -> { used.add(name); int d = used.size(); x.setBoundsInScreen(new Rect(l + 5, t + 5 + d, r - 5, t + 50 + d)); return true; });
+        return n;
+    }
+    private String first(String said) { used.clear(); go(said, 2000); return used.isEmpty() ? "none" : used.get(0); }
+
+    @Test public void picksWhatMakesSense() {
+        h.root = node(null, "", 0, 0, 2000, 1250, false);
+        AccessibilityNodeInfo comments = part(h.root, "comments", "Comments 412", 0, 800, 1380, 1170);
+        part(h.root, "videos", "Up next", 1400, 40, 2000, 1170); part(h.root, "filters", "Music", 0, 700, 1380, 770);
+        assertEquals("videos", first("scroll down"));
+        assertEquals("comments", first("scroll the comments")); assertEquals("carries on with the one just used", "comments", first("scroll down more"));
+        assertEquals("videos", first("scroll down the right side")); assertEquals("comments", first("scroll the left side down"));
+        assertEquals("videos", first("scroll the right side up")); assertEquals("filters", first("scroll right"));
+        h.used(comments); assertEquals("follows your finger", "comments", first("scroll down"));
+        used.clear(); go("scroll all the way down", 2000); assertTrue(used.size() > 5);
+    }
+
+    private static void is(String said, Command.Kind k, String where, boolean end) { Command c = Command.parse(said); assertEquals(said, k, c.kind); assertEquals(said, where, c.what); assertEquals(said, end, c.allTheWay); }
+    @Test public void worksOutWhichPartYouMean() {
+        is("scroll the comments down", Command.Kind.DOWN, "comments", false); is("scroll down in the chat", Command.Kind.DOWN, "chat", false);
+        is("scroll to the top", Command.Kind.UP, "", true); is("go all the way down", Command.Kind.DOWN, "", true); is("scroll the right side down", Command.Kind.DOWN, "right", false);
+        is("scroll right", Command.Kind.RIGHT, "", false); is("scroll the categories to the left", Command.Kind.LEFT, "categories", false); is("geser ke atas", Command.Kind.UP, "", false);
+        assertEquals(Command.Kind.OPEN, Command.parse("go to Settings").kind);
+    }
 
     @Test public void understandsLooseWords() {
         for (String w : new String[]{"scroll", "scroll down", "scroll down a bit", "scroll down more", "scroll the page down", "keep scrolling", "ke bawah"}) assertEquals(w, Command.Kind.DOWN, Command.parse(w).kind);

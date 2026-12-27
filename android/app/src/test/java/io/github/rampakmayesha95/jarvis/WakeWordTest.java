@@ -20,6 +20,7 @@ public class WakeWordTest {
                 w.reset();
                 for (int i = 0; i < 25; i++) w.hear(new short[WakeWord.STEP]);
                 for (int at = 44; at + 2 * WakeWord.STEP <= b.length; at += 2 * WakeWord.STEP) { short[] s = new short[WakeWord.STEP]; for (int i = 0; i < s.length; i++) s[i] = (short) ((b[at + 2 * i] & 255) | b[at + 2 * i + 1] << 8); best = Math.max(best, w.hear(s)); }
+                for (int i = 0; i < 4; i++) best = Math.max(best, w.hear(new short[WakeWord.STEP]));
                 System.out.println(f.getName() + " " + best);
                 assertEquals(f.getName() + " " + best, f.getName().startsWith("yes"), best > .5f);
             }

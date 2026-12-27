@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 
 /** Turns what you said into one simple action. This test version uses fixed phrases and no AI. */
 final class Command {
-    enum Kind { CALL, VIDEO, OPEN, TAP, READ, MORE, BACK, HOME, DOWN, UP, STOP, HELP, UNKNOWN }
+    enum Kind { CALL, VIDEO, OPEN, TAP, READ, MORE, BACK, HOME, DOWN, UP, LEFT, RIGHT, STOP, HELP, UNKNOWN }
     static final String THIS = "\u0000this";
     private static final Pattern CALL = Pattern.compile("^(?:open whats ?app and )?(video call|voice call|call|ring|phone|telepon|telpon|telfon|hubungi)\\s+(.+?)(?:\\s+(?:on|in|using|with|through|via|di|lewat|pakai|pake) (?:whats ?app|wa))?$");
     private static final Pattern OPEN = Pattern.compile("^(?:open|launch|start|go to|buka)\\s+(?:the |my )?(.+?)(?: app)?$"), TAP = Pattern.compile("^(?:tap|press|click|touch|pencet|tekan|klik)(?: on)?\\s+(?:the )?(.+?)(?: button)?$");
@@ -17,7 +17,9 @@ final class Command {
     final Kind kind;
     final String what;
 
-    Command(Kind kind, String what) { this.kind = kind; this.what = what; }
+    final boolean allTheWay;
+    Command(Kind kind, String what) { this(kind, what, false); }
+    Command(Kind kind, String what, boolean allTheWay) { this.kind = kind; this.what = what; this.allTheWay = allTheWay; }
 
     static String clean(String s) {
         return s.toLowerCase(Locale.ENGLISH).replaceAll("[.,!?]", " ").replaceAll("\\s+", " ").trim()
@@ -30,8 +32,8 @@ final class Command {
         if (s.matches("(ok |okay )?W( it| that| for| for now)?( W)?( jarvis)?".replace("W", "(stop|cancel|never ?mind|nothing|no thanks|go away|that'?s all|that is all|that'?s it|i'?m done|bye|goodbye|thanks|thank you|makasih|terima ?kasih|sudah|udah|cukup|berhenti|batal|(ng)?gak? jadi|tidak jadi)"))) return new Command(Kind.STOP, "");
         if (s.matches("(go )?back|kembali")) return new Command(Kind.BACK, "");
         if (s.matches("(go )?(to )?(the )?home( screen)?")) return new Command(Kind.HOME, "");
-        if (s.matches("(scroll|swipe|keep scrolling|keep going)( it| this| the (page|screen|list))?( down)?( more| again| a (bit|little)( more)?| further)?( down)?|(go )?down|page down|(scroll |geser )?ke bawah")) return new Command(Kind.DOWN, "");
-        if (s.matches("(scroll|swipe)( it| this| the (page|screen|list))?( back)? up( more| again| a (bit|little)( more)?| further)?|(go )?up|page up|(scroll |geser )?ke atas")) return new Command(Kind.UP, "");
+        Command go = scroll(s);
+        if (go != null) return go;
         if (s.matches("(what('s| is| do you see)|read|look at)( on)? ?(my|the|this)? ?screen|what do you see|what is this|what's this|(ada )?apa( yang ada)? di layar( ?ku| saya| aku| ini)?|baca layar( ?ku| saya| ini)?")) return new Command(Kind.READ, "");
         if (s.matches("(what|give me|tell me|show me)?( more| the| some| all the)* ?details( (of|on|about) (my|the|this) screen)?|describe (my|the|this) screen|read (everything|it all)( on (my|the) screen)?|what else is on (my|the) screen")) return new Command(Kind.MORE, "");
         if (s.matches("(tell me )?more|what else|(which|what)( video| page| one)( is (it|this|that))?|yang mana|apa lagi|detailnya( apa)?")) return new Command(Kind.MORE, s);
@@ -44,6 +46,22 @@ final class Command {
         if ((m = TAP.matcher(s)).matches()) return new Command(Kind.TAP, m.group(1).trim());
         if ((m = OPEN.matcher(s)).matches()) return new Command(Kind.OPEN, m.group(1).trim());
         return new Command(Kind.UNKNOWN, s);
+    }
+
+    private static final Pattern SCROLL = Pattern.compile("^(?:(?:go|move|page|keep going) (?=(?:all the way )?(?:down|up)\\b)|(?:keep )?(?:scroll(?:ing)?|swip(?:e|ing)|geser)\\b ?)(.*)$");
+
+    /** Works out which way, how far, and which part of the screen. The part is empty when you didn't say. */
+    private static Command scroll(String s) {
+        if (s.matches("(up|down|keep going|ke atas|ke bawah)")) return new Command(s.matches("up|ke atas") ? Kind.UP : Kind.DOWN, "");
+        Matcher m = SCROLL.matcher(s);
+        if (!m.matches()) return null;
+        String r = " " + m.group(1) + " ";
+        boolean side = r.matches(".* (left|right|top|bottom|kiri|kanan)( hand)? (side|part|list|column|one|panel|half) .*") || r.matches(".* (on|in|di) (the )?(left|right|kiri|kanan) .*");
+        boolean end = r.matches(".* (all the way|paling) .*") || r.matches(".* to (the )?(very )?(top|bottom|end|start|beginning) .*");
+        Kind k = r.matches(".* (up|back up|ke atas|atas) .*") || end && r.matches(".* (top|start|beginning) .*") ? Kind.UP : !side && r.matches(".* (right|kanan) .*") && !r.contains(" down ") ? Kind.RIGHT : !side && r.matches(".* (left|kiri) .*") && !r.contains(" down ") ? Kind.LEFT : Kind.DOWN;
+        if (end) r = r.replaceAll(" to (the )?(very )?(top|bottom|end|start|beginning) ", " ");
+        String where = r.replaceAll("\\b(all the way|a (little|tiny)? ?(bit|little)|more|again|further|back|up|down|to|the|this|that|it|my|on|in|of|for me|now|some|please|ke|paling|di|yang|lagi|sedikit|dikit" + (side ? "|side|part|list|column|one|panel|half|hand" : "|right|left|kanan|kiri|bawah|atas") + ")\\b", " ").replaceAll("\\s+", " ").trim();
+        return new Command(k, where, end);
     }
 
     static boolean yes(String said) { return clean(said).matches("(yes|yeah|yep|yup|ya|sure|ok|okay|correct|right|go|do it|go ahead|confirm|call|iya|yoi|oke|okey|boleh|lanjut|betul|benar|silakan)( .*)?") && !no(said); }
