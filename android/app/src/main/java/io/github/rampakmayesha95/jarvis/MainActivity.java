@@ -260,8 +260,8 @@ public class MainActivity extends Activity {
         p.addView(set(Look.text(this, 15, Look.INK), !here ? "Give Jarvis a brain on this tablet" : on ? "It thinks on this tablet" : "Its own brain is off"));
         TextView now = Look.text(this, 13, Look.SOFT); now.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); p.addView(now);
         if (here) {
-            now.setText(Local.trouble.isEmpty() ? "Free, no daily limit, and what you say stays here. It does the everyday things. Gemini still does jobs on the screen." : Local.trouble);
-            if (on) add(a, "Test its speed", false, () -> { now.setText("Waking it up. This can take a while the first time."); speed(now); });
+            now.setText(Local.trouble.isEmpty() ? "Free, no daily limit, and what you say stays here. It does the everyday things, and it can find things on the screen when Gemini's free messages run out." : Local.trouble);
+            if (on) add(a, "Test its speed", false, () -> { now.setText("Waking it up. The first time it tries both chips of your tablet, which can take a few minutes. If Jarvis closes by itself, open it and tap this again."); speed(now); });
             add(a, on ? "Turn off" : "Turn on", !on, () -> { Local.trouble = ""; box.edit().putBoolean("local", !on).apply(); if (on) new Thread(Local::close).start(); draw(); });
             add(a, "Delete it", false, () -> new AlertDialog.Builder(this).setTitle("Delete its brain?").setMessage("This frees 2.5 GB. You can download it again later.").setPositiveButton("Delete", (d, w) -> { new Thread(() -> { Local.delete(this); runOnUiThread(this::draw); }).start(); }).setNegativeButton("Keep it", null).show());
         } else if (going) { follow(now); add(a, "Stop the download", false, () -> { Local.cancel(this); draw(); }); }
@@ -279,10 +279,10 @@ public class MainActivity extends Activity {
         now.postDelayed(() -> { if (now.isAttachedToWindow()) follow(now); }, 1500);
     }
     private void speed(TextView now) {
-        Local.wake(getApplicationContext());
+        Local.wake(getApplicationContext(), !Mind.box(this).contains("chip"));
         new Thread(() -> {
-            for (int i = 0; i < 120 && Local.loading; i++) android.os.SystemClock.sleep(500);
-            String s; try { Local.Answer x = Local.think("what is a primary key"), y = Local.think("turn the volume down a bit"); s = String.format(java.util.Locale.US, "A command takes %.1f s and an answer %.1f s. It said: %s", y.seconds, x.seconds, x.words); Log.add("Own brain speed: command " + y.seconds + " s, answer " + x.seconds + " s"); } catch (Throwable e) { s = Local.trouble.isEmpty() ? "It isn't awake yet. Try again in a moment." : Local.trouble; }
+            for (int i = 0; i < 480 && Local.loading; i++) android.os.SystemClock.sleep(500);
+            String s; try { Local.Answer x = Local.think("what is a primary key"), y = Local.think("turn the volume down a bit"); s = String.format(java.util.Locale.US, "A command takes %.1f s and an answer %.1f s. It runs on the %s and can%s see the screen. It said: %s", y.seconds, x.seconds, Local.fast ? "graphics chip" : "main chip", Local.sight ? "" : "not", x.words); Log.add("Own brain speed: command " + y.seconds + " s, answer " + x.seconds + " s, " + (Local.fast ? "graphics" : "main") + " chip, eyes " + (Local.sight ? "on" : "off")); } catch (Throwable e) { s = Local.trouble.isEmpty() ? "It isn't awake yet. Try again in a moment." : Local.trouble; }
             String t = s; runOnUiThread(() -> now.setText(t));
         }).start();
     }

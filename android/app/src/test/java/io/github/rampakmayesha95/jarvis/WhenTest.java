@@ -8,6 +8,12 @@ import org.junit.Test;
 public class WhenTest {
     private final ZonedDateTime now = ZonedDateTime.of(2026, 12, 28, 14, 0, 0, 0, ZoneId.of("Asia/Kuala_Lumpur"));
 
+    @Test public void lengths() {
+        String[][] all = {{"ten minutes for the noodles", "600"}, {"give me five minutes on the clock", "300"}, {"half an hour", "1800"}, {"an hour and a half please", "5400"}, {"one and a half hours", "5400"}, {"1.5 hours", "5400"}, {"twenty five minutes", "1500"}, {"forty-five min", "2700"}, {"90 seconds", "90"}, {"an hour and twenty minutes", "4800"}, {"two hours and five minutes", "7500"}, {"a quarter of an hour", "900"}, {"setengah jam", "1800"}, {"dua puluh lima menit buat mie", "1500"}, {"lima belas menit", "900"}, {"sebelas menit", "660"}, {"sejam setengah", "5400"}, {"satu jam setengah", "5400"}, {"semenit", "60"}, {"10m", "600"}, {"two and a half minutes", "150"}, {"a hundred seconds", "100"}, {"three eggs for seven minutes", "420"},
+            {"put the noodles on", "0"}, {"bangunin jam 6", "0"}, {"the second one", "0"}, {"wake me at 7", "0"}, {"", "0"}};
+        for (String[] a : all) org.junit.Assert.assertEquals(a[0], Integer.parseInt(a[1]), When.length(a[0]));
+    }
+
     @Test public void readsWhatAndWhen() {
         String[][] all = {
             {"remind me to call mum at 8 pm", "call mum", "2026-12-28T20:00"}, {"remind me to call mum at 8", "call mum", "2026-12-28T20:00"}, {"remind me at 3 to drink water", "drink water", "2026-12-28T15:00"},

@@ -13,6 +13,35 @@ import java.util.regex.Pattern;
 final class When {
     String what = "", repeat = ""; ZonedDateTime at; boolean day, over; // day: a day was said, but no time yet. over: that time has passed. repeat: day, workday or week
 
+    private static final java.util.Map<String, Integer> NUMBER = new java.util.HashMap<>(), LENGTH = new java.util.HashMap<>();
+    static {
+        String[] en = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" "), id = "nol satu dua tiga empat lima enam tujuh delapan sembilan sepuluh sebelas".split(" "), tens = "twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+        for (int i = 0; i < en.length; i++) NUMBER.put(en[i], i); for (int i = 0; i < id.length; i++) NUMBER.put(id[i], i); for (int i = 0; i < tens.length; i++) NUMBER.put(tens[i], 20 + i * 10); NUMBER.put("fourty", 40); NUMBER.put("seratus", 100);
+        for (String x : "second seconds sec secs detik s".split(" ")) LENGTH.put(x, 1); for (String x : "minute minutes min mins menit menitan m".split(" ")) LENGTH.put(x, 60); for (String x : "hour hours hr hrs jam h".split(" ")) LENGTH.put(x, 3600);
+    }
+    /** How long was said, in seconds, or 0. A small brain is bad at sums, so the length of a timer always comes from here. */
+    static int length(String said) {
+        double all = 0, now = -1; int last = 0; boolean one = false;
+        String[] w = said.toLowerCase(java.util.Locale.ENGLISH).replaceAll("(\\d),(\\d)", "$1.$2").replaceAll("(\\d)([a-z])", "$1 $2").replaceAll("[^a-z0-9.]+|\\.(?!\\d)", " ").trim().split(" +");
+        for (int i = 0; i < w.length; i++) {
+            String x = w[i]; Integer n = NUMBER.get(x), per = LENGTH.get(x);
+            if (x.matches("\\d{1,5}(\\.\\d+)?")) { now = Double.parseDouble(x); one = false; }
+            else if (n != null) { now = now >= 20 && now % 10 == 0 && n < 10 ? now + n : n; one = false; }
+            else if (x.equals("belas") && now > 0) now += 10;
+            else if (x.equals("puluh") && now > 0) now *= 10;
+            else if (x.equals("hundred") && (now > 0 || one)) now = Math.max(1, now) * 100;
+            else if (x.equals("a") || x.equals("an")) one = true;
+            else if (x.matches("half|setengah|stengah|quarter|seperempat")) {
+                double part = x.matches("half|s.*engah") ? .5 : .25; boolean ahead = false; for (int k = i + 1; k < w.length && k <= i + 3; k++) if (LENGTH.containsKey(w[k])) { ahead = true; break; } else if (!w[k].matches("an?|of|the")) break;
+                if (last > 0 && !ahead) { all += last * part; last = 0; now = -1; } else now = Math.max(0, now) + part; one = false;
+            }
+            else if (x.equals("sejam")) { all += 3600; last = 3600; } else if (x.equals("semenit")) { all += 60; last = 60; }
+            else if (per != null) { if (now > 0 || one) { all += (now > 0 ? now : 1) * per; last = per; } now = -1; one = false; }
+            else if (!x.matches("and|of|dan|the")) { now = -1; one = false; last = 0; }
+        }
+        return (int) Math.round(all);
+    }
+
     private static final int CI = Pattern.CASE_INSENSITIVE;
     private static final String N = "(\\d{1,4}|half an|half a|an?|one|two|three|four|five|six|seven|eight|nine|ten|fifteen|twenty|thirty|forty five|forty|setengah|se|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|lima belas|dua puluh|tiga puluh)",
         U = "(seconds?|secs?|minutes?|mins?|hours?|days?|weeks?|detik|menit|jam|hari|minggu)",

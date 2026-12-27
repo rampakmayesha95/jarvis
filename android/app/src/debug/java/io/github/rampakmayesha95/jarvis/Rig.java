@@ -44,7 +44,7 @@ public class Rig extends BroadcastReceiver {
             Command c = Command.parse(s); b.append(c.kind).append(' ').append(c.what).append(' ').append(new java.util.TreeMap<>(map(c.with)));
             List<Command> l = Command.steps(s); if (l != null) for (Command x : l) b.append(" + ").append(x.kind).append(' ').append(x.what);
             b.append(" | ").append(Command.friend(s)).append(' ').append(Command.focus(s)).append(' ').append(Command.reminder(s)).append(' ').append(Command.yes(s)).append(Command.unfinished(s)).append(Command.onlyName(s)).append(Command.risky(s)).append(' ').append(Command.sense(s)).append(' ').append(Command.plain(s)).append(' ').append(Mind.tidy(s)).append(' ').append(Local.CLAIM.matcher(s).find());
-            When w = When.read(s, java.time.ZonedDateTime.of(2026, 12, 28, 14, 0, 0, 0, java.time.ZoneId.of("Asia/Kuala_Lumpur"))); b.append(" | ").append(When.asks(s)).append(' ').append(w.what).append(' ').append(w.at == null ? "none" : w.at.toLocalDateTime()).append(' ').append(w.repeat).append(w.day).append(w.over);
+            When w = When.read(s, java.time.ZonedDateTime.of(2026, 12, 28, 14, 0, 0, 0, java.time.ZoneId.of("Asia/Kuala_Lumpur"))); b.append(" | ").append(When.asks(s)).append(' ').append(w.what).append(' ').append(w.at == null ? "none" : w.at.toLocalDateTime()).append(' ').append(w.repeat).append(w.day).append(w.over).append(' ').append(When.length(s)).append(Command.shown(s));
         } catch (Throwable e) { b.append(" CRASH ").append(e.getClass().getSimpleName()); }
         return b.toString();
     }

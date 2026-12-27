@@ -156,6 +156,64 @@ public class TakeoverTest {
         pass(1500); assertTrue(Log.all(), Log.all().contains("You said: I want you to write a message to my lecturer about the deadline")); until(() -> asked.size() == 1);
     }
 
+    /** No Gemini left: the tablet's own brain looks and picks. */
+    private void blindfold(String tool, String args) { Mind.box(app).edit().putBoolean("takeover", true).remove("key").commit(); Local.stand = x -> { Local.Answer a = new Local.Answer(); if (!x.startsWith("PICK ")) { a.tool = "use_screen"; return a; } picks.add(x); a.tool = tool; try { a.args = new org.json.JSONObject(args); } catch (org.json.JSONException e) { throw new IllegalStateException(e); } if (tool.isEmpty()) a.words = args; return a; }; }
+    private boolean said(String w) { return Log.all().contains("Jarvis: ") && Log.all().contains(w); }
+    private final java.util.List<String> picks = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    @Test public void looksWithItsOwnEyesWhenGeminiIsUsedUp() throws Exception {
+        try {
+            blindfold("tap", "{\"number\":" + number("Communities") + "}"); hear("show me the clubs page"); until(() -> !did.isEmpty()); assertEquals(Arrays.asList("tap Communities"), did); assertTrue("it got the screen", picks.get(0).contains("SCREEN of")); assertTrue(asked.isEmpty());
+            c.get().cancel(); pass(300); did.clear(); blindfold("not_here", "{}"); hear("open the purple elephant"); until(() -> said("I can't find that")); assertTrue("never guesses", did.isEmpty());
+            c.get().cancel(); pass(300); blindfold("tap", "{\"number\":999}"); hear("press the thing over there"); until(() -> said("didn't work")); assertTrue(did.isEmpty());
+        } finally { Local.stand = null; }
+    }
+
+    /** The balance: the tablet's brain does everyday things without using a Gemini message, but what you see is for the one that can see. */
+    @Test public void everydayThingsDontUseUpGemini() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); String[] now = {"device", "{\"action\":\"volume_down\"}"};
+        Local.stand = x -> { Local.Answer a = new Local.Answer(); a.tool = now[0]; try { a.args = new org.json.JSONObject(now[1]); } catch (org.json.JSONException e) { throw new IllegalStateException(e); } return a; };
+        try {
+            hear("my neighbours are going to complain about that noise"); until(() -> Log.all().contains("Tablet: volume_down")); assertTrue(asked.isEmpty());
+            c.get().cancel(); pass(300); now[0] = "play"; now[1] = "{\"query\":\"football\"}"; answers.add(call("tap", "\"number\":" + number("Communities"))); answers.add(part("{\"text\":\"Done.\"}"));
+            hear("put on that football thing"); until(() -> asked.size() > 0); assertTrue("Gemini looks before anything is played", asked.get(0).contains("SCREEN of"));
+        } finally { Local.stand = null; }
+    }
+
+    @Test public void oneSlowMomentDoesNotSwitchItsBrainOff() {
+        Local.stand = x -> new Local.Answer(); double was = Local.pace;
+        try { Local.pace = 1; Local.paced = System.currentTimeMillis(); assertTrue(Local.brisk()); Local.pace = 9; assertFalse(Local.brisk()); Local.paced -= 200000; assertTrue("it gets another chance", Local.brisk()); } finally { Local.stand = null; Local.pace = was; }
+    }
+
+    /** Its small brain once made a two minute timer out of "ten minutes for the noodles". */
+    @Test public void neverTrustsASmallBrainWithNumbers() throws Exception {
+        String[] now = {"set_timer", "{\"seconds\":120}"}; Mind.box(app).edit().remove("key").commit();
+        Local.stand = x -> { Local.Answer a = new Local.Answer(); a.tool = now[0]; try { a.args = new org.json.JSONObject(now[1]); } catch (org.json.JSONException e) { throw new IllegalStateException(e); } return a; };
+        try {
+            hear("ten minutes for the noodles"); until(() -> Log.all().contains("\"seconds\":600") || Log.all().contains("set_timer")); android.content.Intent i = shadowOf(app).getNextStartedActivity(); while (i != null && !i.hasExtra(android.provider.AlarmClock.EXTRA_LENGTH)) i = shadowOf(app).getNextStartedActivity(); assertEquals(600, i.getIntExtra(android.provider.AlarmClock.EXTRA_LENGTH, 0));
+            c.get().cancel(); pass(300); hear("put the clock on for the noodles"); until(() -> said("How long, boss?"));
+            c.get().cancel(); pass(300); now[0] = "set_alarm"; now[1] = "{\"hour\":9,\"minute\":15}"; hear("bangunin aku dong jam 6.30 pagi"); until(() -> Log.all().contains("Doing: set_alarm")); android.content.Intent k; do k = shadowOf(app).getNextStartedActivity(); while (!k.hasExtra(android.provider.AlarmClock.EXTRA_HOUR)); assertEquals(6, k.getIntExtra(android.provider.AlarmClock.EXTRA_HOUR, 0)); assertEquals(30, k.getIntExtra(android.provider.AlarmClock.EXTRA_MINUTES, 0));
+        } finally { Local.stand = null; }
+    }
+
+    @Test public void itsOwnEyesStillAskFirst() throws Exception {
+        try {
+            blindfold("tap", "{\"number\":" + number("Delete") + "}"); hear("get rid of that one"); until(() -> c.get().asking()); assertTrue("nothing before the yes", did.isEmpty());
+            c.get().answer(false); pass(600); assertTrue("no means no", did.isEmpty());
+        } finally { Local.stand = null; }
+    }
+
+    @Test public void tellsGeminiWhatElseItMayHaveHeard() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); ears(); answers.add(part("{\"text\":\"Okay.\"}"));
+        android.os.Bundle b = new android.os.Bundle(); b.putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, new java.util.ArrayList<>(Arrays.asList("play the video with the bolt guy", "play the video with the bald guy")));
+        ear().triggerOnResults(b); pass(3000); until(() -> asked.size() == 1); assertTrue(asked.get(0), asked.get(0).contains("It also thought: play the video with the"));
+    }
+
+    @Test public void drawsNumbersOnThePicture() {
+        android.graphics.Bitmap b = android.graphics.Bitmap.createBitmap(1280, 800, android.graphics.Bitmap.Config.ARGB_8888); b.eraseColor(0xFF000000);
+        Hands.mark(b, new android.graphics.Rect(0, 100, 1280, 900), java.util.Collections.singletonList(new int[]{14, 200, 300})); assertEquals(0xFFFF00C8, b.getPixel(202, 202)); assertEquals(0xFF000000, b.getPixel(150, 150));
+    }
+
     @Test public void thinksWhileYouAreStillTalking() throws Exception {
         Mind.box(app).edit().putBoolean("takeover", true).commit(); ears();
         answers.add(call("tap", "\"number\":" + number("Communities"))); answers.add(part("{\"text\":\"Done.\"}"));
@@ -301,12 +359,12 @@ public class TakeoverTest {
 
     /** From a real video: this went to the small brain, which can't see, and it opened Spotify. */
     @Test public void whatYouSeeGoesToTheOneThatCanSee() throws Exception {
-        Mind.box(app).edit().putBoolean("takeover", true).commit(); boolean[] blind = {false};
-        Local.stand = x -> { blind[0] = true; Local.Answer a = new Local.Answer(); a.tool = "play"; a.args.put("query", x.replace("play the ", "")); return a; };
+        Mind.box(app).edit().putBoolean("takeover", true).commit();
+        Local.stand = x -> { Local.Answer a = new Local.Answer(); a.tool = "play"; a.args.put("query", x.replace("play the ", "")); return a; };
         try {
             for (String w : new String[]{"play the video with the bold guy", "put on the one with the triangle", "like the second comment", "buka video yang ada segitiganya", "open that football one"}) {
                 int n = asked.size(); answers.clear(); answers.add(call("tap", "\"number\":" + number("Communities"))); hear(w); until(() -> asked.size() > n);
-                assertTrue(w + " needs the picture", asked.get(n).contains("inlineData")); assertTrue(w + " needs the list", asked.get(n).contains("SCREEN of")); assertFalse(w, blind[0]); c.get().cancel(); pass(500);
+                assertTrue(w + " needs the picture", asked.get(n).contains("inlineData")); assertTrue(w + " needs the list", asked.get(n).contains("SCREEN of")); assertFalse(w + " is not for the blind one to decide", Log.all().contains("Doing: play")); c.get().cancel(); pass(500);
             }
         } finally { Local.stand = null; }
         for (String w : new String[]{"video with the bolt guy", "the first video", "video yang kedua", "the song about rain"}) assertTrue(w, Command.shown(w));

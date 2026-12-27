@@ -151,6 +151,8 @@ public class Hands extends AccessibilityService {
     }
 
     /** Whether what you said has a name in it that is on the screen now. */
+    /** Names on the screen. The microphone listens for these a little harder. */
+    ArrayList<String> hints() { java.util.LinkedHashSet<String> s = new java.util.LinkedHashSet<>(); if (screen() != null) for (AccessibilityNodeInfo n : all()) { String t = n.isPassword() || n.isEditable() ? "" : Mind.tidy(label(n)); if (t.length() > 2 && t.length() <= 60 && t.matches(".*\\p{L}.*")) s.add(t); if (s.size() >= 60) break; } return new ArrayList<>(s); }
     boolean speaksOf(String said) {
         String[] w = Command.plain(said).split(" ");
         for (AccessibilityNodeInfo n : all()) { String t = Command.plain(label(n)); if (t.isEmpty() || t.length() > 40) continue; for (String x : t.split(" ")) if (x.length() >= 4) for (String y : w) if (y.length() >= 4 && Command.near(x, y)) return true; }
@@ -378,7 +380,7 @@ public class Hands extends AccessibilityService {
     /** The screen as a short numbered list. Passwords are never in it. */
     String look() {
         AccessibilityNodeInfo r = screen();
-        seen = new ArrayList<>(); seenApp = app();
+        seen = new ArrayList<>(); seenApp = app(); marks = new ArrayList<>(); List<int[]> big = new ArrayList<>();
         if (r == null) return "SCREEN: not allowed in this app. Stay out of it and say so.";
         StringBuilder b = new StringBuilder("SCREEN of " + seenApp + "\n");
         java.util.HashSet<String> had = new java.util.HashSet<>();
@@ -392,9 +394,11 @@ public class Hands extends AccessibilityService {
             if (!had.add(t + type + box(n).toShortString())) continue;
             if (!type && press && had.contains("press " + t)) continue;
             if (press) had.add("press " + t);
-            seen.add(n);
+            seen.add(n); Rect at = box(n); boolean large = press && at.width() * (long) at.height() > box(r).width() * (long) box(r).height() / 40 && at.height() > box(r).height() / 12;
+            if (large) { if (big.isEmpty() || Math.abs(big.get(big.size() - 1)[0] - at.top) > at.height() / 3) big.add(new int[]{at.top, 0}); big.get(big.size() - 1)[1]++; marks.add(new int[]{seen.size(), at.left, at.top}); }
             b.append(seen.size()).append(type ? " [type here" + (n.isFocused() ? ", cursor" : "") + "] " : press ? " [tap] " : " ").append(t.isEmpty() ? String.valueOf(n.getHintText()) : t);
             if (n.isCheckable()) b.append(n.isChecked() ? " (on)" : " (off)");
+            if (large) b.append(" (row ").append(big.size()).append(", place ").append(big.get(big.size() - 1)[1]).append(')');
             b.append('\n');
             if (seen.size() >= 110 || b.length() > 9000) { b.append("(more below, scroll to see it)\n"); break; }
         }
@@ -418,6 +422,14 @@ public class Hands extends AccessibilityService {
 
     /* ---------- real eyes: a picture of the screen ---------- */
 
+    private volatile List<int[]> marks = new ArrayList<>(); // the big things on the list: number, left, top
+    /** Writes the number of each big thing on the picture, so the picture and the list can't be mixed up. */
+    static android.graphics.Bitmap mark(android.graphics.Bitmap b, Rect whole, List<int[]> marks) {
+        if (marks.isEmpty()) return b;
+        android.graphics.Canvas c = new android.graphics.Canvas(b); android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG); float s = Math.max(b.getWidth(), b.getHeight()) / 40f; p.setTextSize(s); p.setFakeBoldText(true);
+        for (int[] m : marks) { String t = String.valueOf(m[0]); float x = Math.max(0, m[1] - whole.left), y = Math.max(0, m[2] - whole.top), w = p.measureText(t) + s * .5f; p.setColor(0xFFFF00C8); c.drawRect(x, y, x + w, y + s * 1.25f, p); p.setColor(0xFFFFFFFF); c.drawText(t, x + s * .25f, y + s, p); }
+        return b;
+    }
     private Rect pictured = new Rect(); // the part of the screen in the last picture
 
     /** Takes a picture of the app in front and gives it as JPEG text, or nothing when Android or privacy says no. */
@@ -436,9 +448,9 @@ public class Hands extends AccessibilityService {
         TakeScreenshotCallback c = new TakeScreenshotCallback() {
             @Override public void onSuccess(ScreenshotResult x) {
                 try (android.hardware.HardwareBuffer b = x.getHardwareBuffer()) {
-                    android.graphics.Bitmap hard = android.graphics.Bitmap.wrapHardwareBuffer(b, x.getColorSpace()), soft = hard.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+                    android.graphics.Bitmap hard = android.graphics.Bitmap.wrapHardwareBuffer(b, x.getColorSpace()), soft = hard.copy(android.graphics.Bitmap.Config.ARGB_8888, true);
                     pictured = window ? new Rect(whole) : new Rect(0, 0, soft.getWidth(), soft.getHeight());
-                    d.accept(jpeg(soft));
+                    d.accept(jpeg(mark(soft, pictured, marks)));
                 } catch (RuntimeException e) { Log.add("No picture: " + e.getClass().getSimpleName()); d.accept(""); }
             }
             @Override public void onFailure(int why) {
