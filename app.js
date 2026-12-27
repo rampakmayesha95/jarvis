@@ -3,6 +3,9 @@ import * as S from './lib/sync.js';
 import * as ai from './lib/ai.js';
 import { makeChat, pretty } from './lib/chat.js';
 import { makeLearn } from './lib/learn.js';
+import { makeSpectrum } from './lib/spectrum.js';
+import * as F from './lib/files.js';
+import { TRACKER_NAME } from './config.js';
 import { now, readDate, passed, iso, nice, short, weekday, long, clock, quickAdd } from './lib/dates.js';
 
 const { state } = S;
@@ -21,7 +24,7 @@ function h(tag, props, ...kids) {
   e.append(...kids.flat(9).filter(x => x !== null && x !== undefined && x !== false && x !== ''));
   return e;
 }
-const ICONS = { idea: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z', note: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5', learn: 'M4 5h5a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H4zM20 5h-5a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h6z', up: 'M12 19V5M6 11l6-6 6 6', down: 'M7 10l5 5 5-5', stop: 'M7 7h10v10H7z', chat: 'M4 5h16v11H10l-5 4v-4H4z', today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', out: 'M8 16L17 7M9 7h8v8', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
+const ICONS = { grid: 'M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14', cap: 'M2 9l10-5 10 5-10 5zM6 11.5V16c3 3 9 3 12 0v-4.5', more: 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z', idea: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z', note: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5', learn: 'M4 5h5a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H4zM20 5h-5a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h6z', up: 'M12 19V5M6 11l6-6 6 6', down: 'M7 10l5 5 5-5', stop: 'M7 7h10v10H7z', chat: 'M4 5h16v11H10l-5 4v-4H4z', today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', out: 'M8 16L17 7M9 7h8v8', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
 function icon(name) {
   const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p); return s;
@@ -168,9 +171,9 @@ function account() {
   openSheet('Jarvis', [h('p', {}, statusText()[1]), h('p', {}, waiting ? `${waiting} change${waiting > 1 ? 's' : ''} waiting to be saved.` : 'Everything on this device is saved.'),
     h('button', { class: 'btn main', onclick: () => { closeSheet(true); refresh(); } }, 'Refresh'), h('button', { class: 'btn quiet', onclick: () => g.signIn(true) }, 'Pick Sheets again'),
     h('button', { class: 'btn quiet', onclick: async () => {
-      const n = state.ops.length;
-      if (!confirm(n ? `${n} change${n > 1 ? 's are' : ' is'} not saved to your Sheet. Sign out and lose ${n > 1 ? 'them' : 'it'}?` : `Sign out and clear the copy on this device?${chat.count ? ' Your AI chats on this device will be deleted too.' : ''} Your Sheets are not affected.`)) return;
-      closeSheet(true); chat.reset(); await S.clear(); Object.keys(localStorage).filter(k => k.startsWith('jarvis-')).forEach(k => localStorage.removeItem(k)); chat.reset(); render(); toast('Signed out. The copy on this device is gone.');
+      const n = state.ops.length + Object.keys(localStorage).filter(k => /^jarvis-(doc|cell|note)-/.test(k)).length;
+      if (!confirm(n ? `${n} change${n > 1 ? 's are' : ' is'} not saved yet. Sign out and lose ${n > 1 ? 'them' : 'it'}?` : `Sign out and clear the copy on this device?${chat.count ? ' Your AI chats on this device will be deleted too.' : ''} Your Sheets are not affected.`)) return;
+      closeSheet(true); chat.reset(); spectrum.reset(); files.reset(); await S.clear(); Object.keys(localStorage).filter(k => k.startsWith('jarvis-')).forEach(k => localStorage.removeItem(k)); chat.reset(); render(); toast('Signed out. The copy on this device is gone.');
     } }, 'Sign out')]);
 }
 
@@ -325,16 +328,23 @@ function jobsPage() {
 const learn = makeLearn({ h, icon, segs, group, rows: () => S.view('Learn'), ask: (s, words) => chat.about(s, words),
   save: (l, set, fresh) => S.change([logged(fresh ? 'add' : 'edit', 'Learn', l.id, fresh ? { id: l.id, lesson: l.title, ...set } : set, `Finished lesson: ${l.title}, score ${set.score}`)]).catch(() => toast('This device could not store your score.')) });
 
+const files = F.makeFiles({ h, icon, page, group, openSheet, closeSheet, toast, field, redraw: () => render(), ask: (s, words) => chat.about(s, words), hidden: [S.HUB_NAME, TRACKER_NAME] });
+const spectrum = makeSpectrum({ h, icon, group, page, openSheet, closeSheet, toast, bismillah, redraw: () => render(), ask: (s, words) => chat.about(s, words), hasTask: id => S.view('Tasks').some(t => t.key === id), myFiles: F.list, exportFile: F.asPdf,
+  addTasks: list => S.change(list.map(t => logged('add', 'Tasks', t.id, { id: t.id, 'project id': '', title: t.title, 'due date': t.due, priority: 'Normal', done: 'FALSE' }, `Added task from Spectrum: ${t.title}`))).then(() => toast(`Added ${list.length} task${list.length > 1 ? 's' : ''}`), () => toast('This device could not store the tasks.')),
+  toDrive: async (file, kind) => { const r = await F.upload(file, kind); if (kind) { closeSheet(true); location.hash = `#${kind === 'document' ? 'doc' : 'sheet'}/${r.id}`; } } });
+const morePage = () => page('More', null, h('div', { class: 'starts' }, [['spectrum', 'Spectrum', 'cap'], ['files', 'Docs and Sheets', 'grid'], ['learn', 'Learn', 'learn']].map(([k, t, i], n) => h('a', { class: 'tile ' + (n ? 'glass' : 'next'), href: '#' + k, id: 'more-' + k }, icon(i), h('b', {}, t)))));
+
 let lastView = '';
 function render() {
   if (dragging) { missed = true; return; } // never pull a card away from under a finger
   missed = false;
-  const [view, id] = (location.hash.slice(1) || 'today').split('/'), at = document.activeElement?.id, sel = at === 'find' ? $('find').selectionStart : null;
-  const tab = { project: 'projects', lesson: 'learn' }[view] || view;
-  $('nav').replaceChildren(h('b', { class: 'logo' }, 'Jarvis'), ...[['today', 'Today', 'today'], ['projects', 'Projects', 'projects'], ['internships', 'Jobs', 'work'], ['ask', 'Ask', 'chat'], ['learn', 'Learn', 'learn']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, 'aria-label': t, 'aria-current': tab === k && 'page' }, icon(i), h('span', {}, t))));
+  const [view, id, extra] = (location.hash.slice(1) || 'today').split('/'), at = document.activeElement?.id, sel = at === 'find' ? $('find').selectionStart : null;
+  const tab = { project: 'projects', lesson: 'learn', course: 'spectrum', assign: 'spectrum', doc: 'files', sheet: 'files' }[view] || view;
+  $('nav').replaceChildren(h('b', { class: 'logo' }, 'Jarvis'), ...[['today', 'Today', 'today'], ['projects', 'Projects', 'projects'], ['internships', 'Jobs', 'work'], ['ask', 'Ask', 'chat'], ['spectrum', 'Spectrum', 'cap'], ['files', 'Files', 'grid'], ['learn', 'Learn', 'learn'], ['more', 'More', 'more']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, class: { spectrum: 'wide', files: 'wide', learn: 'wide', more: 'phone' }[k], 'aria-label': t, 'aria-current': (tab === k || (k === 'more' && ['spectrum', 'files', 'learn'].includes(tab))) && 'page' }, icon(i), h('span', {}, t))));
   if (!$('nav-add')) $('nav').after(h('button', { id: 'nav-add', 'aria-label': 'Quick add', onclick: quick }, icon('add'), h('span', {}, 'Quick add')));
   const y = scrollY;
-  if (view === 'ask') { if ($('main').firstChild !== chat.el) { $('main').replaceChildren(chat.el); chat.show(); } } else if (view === 'lesson') { const e = learn.lesson(id); if ($('main').firstChild !== e) $('main').replaceChildren(e); } else $('main').replaceChildren(view === 'projects' ? projectsPage() : view === 'project' ? projectPage(decodeURIComponent(id || '')) : view === 'internships' ? jobsPage() : view === 'learn' ? page('Learn', null, ...learn.home()) : today());
+  if (view !== 'doc' && view !== 'sheet') files.close();
+  if (view === 'ask') { if ($('main').firstChild !== chat.el) { $('main').replaceChildren(chat.el); chat.show(); } } else if (view === 'doc' || view === 'sheet') { const e = files.editor(view, id); if ($('main').firstChild !== e) $('main').replaceChildren(e); } else if (view === 'lesson') { const e = learn.lesson(id); if ($('main').firstChild !== e) $('main').replaceChildren(e); } else $('main').replaceChildren(view === 'projects' ? projectsPage() : view === 'project' ? projectPage(decodeURIComponent(id || '')) : view === 'internships' ? jobsPage() : view === 'more' ? morePage() : view === 'spectrum' ? spectrum.home() : view === 'course' ? spectrum.course(id) : view === 'assign' ? spectrum.assign(id, extra) : view === 'files' ? files.home() : view === 'learn' ? page('Learn', null, ...learn.home()) : today());
   document.body.dataset.view = view;
   if (at && !sheet.open) { const e = $(at); e?.focus({ preventScroll: true }); if (sel !== null) e?.setSelectionRange(sel, sel); }
   scrollTo(0, location.hash === lastView ? y : 0); lastView = location.hash;
@@ -343,7 +353,7 @@ function render() {
 const aiBack = ai.returned(), back = g.returned();
 await S.load().catch(() => { state.problem = 'This device could not open its saved copy.'; });
 S.onChange(render);
-addEventListener('hashchange', () => (document.startViewTransition && !calm() ? document.startViewTransition(render) : render()));
+addEventListener('hashchange', () => (document.startViewTransition && !calm() ? document.startViewTransition(render).ready.catch(() => {}) : render()));
 if (!g.token()) state.status = navigator.onLine ? 'signin' : 'offline';
 await chat.load(); render(); if (back) toast(back);
 aiBack?.then(m => { chat.show(); toast(m); });
