@@ -27,7 +27,7 @@ final class Command {
     static Command parse(String said) {
         String s = clean(said);
         Matcher m;
-        if (s.matches("(stop|cancel|never ?mind|nothing|no thanks|go away)( it| that)?")) return new Command(Kind.STOP, "");
+        if (s.matches("(ok |okay )?W( it| that| for| for now)?( W)?( jarvis)?".replace("W", "(stop|cancel|never ?mind|nothing|no thanks|go away|that'?s all|that is all|that'?s it|i'?m done|bye|goodbye|thanks|thank you)"))) return new Command(Kind.STOP, "");
         if (s.matches("(go )?back")) return new Command(Kind.BACK, "");
         if (s.matches("(go )?(to )?(the )?home( screen)?")) return new Command(Kind.HOME, "");
         if (s.matches("scroll( down)?|(go )?down|page down")) return new Command(Kind.DOWN, "");

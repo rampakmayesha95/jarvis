@@ -24,13 +24,13 @@ import android.os.Looper;
 import android.net.Uri;
 import android.provider.AlarmClock;
 import android.provider.CalendarContract;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
-import android.speech.tts.Voice;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.WindowManager;
@@ -73,13 +73,16 @@ public class JarvisService extends Service {
         super.onCreate();
         on = this;
         mind = new Mind(this);
-        voice = new TextToSpeech(this, s -> { voiceReady = s == TextToSpeech.SUCCESS; if (voiceReady) pickVoice(); Log.add(voiceReady ? "Voice ready" : "This tablet has no voice for speaking"); });
+        voice = new TextToSpeech(this, s -> { voiceReady = s == TextToSpeech.SUCCESS; if (voiceReady) newVoice(); Log.add(voiceReady ? "Voice ready" : "This tablet has no voice for speaking"); }, Voices.ENGINE);
         voice.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) { }
             @Override public void onDone(String id) { ui.post(() -> spoken(id)); }
             @Override public void onError(String id) { ui.post(() -> spoken(id)); }
         });
     }
+
+    /** Also called when you pick another voice in the app. */
+    void newVoice() { if (!voiceReady) return; android.speech.tts.Voice v = Voices.use(voice, this); if (v != null) Log.add("Voice: " + v.getName()); }
 
     @Override public int onStartCommand(Intent i, int f, int id) {
         String a = i == null ? null : i.getAction();
@@ -182,7 +185,16 @@ public class JarvisService extends Service {
 
     void cancel() { turn++; mind.stop(); if (speech != null) speech.cancel(); voice.stop(); afterSpeaking = null; Log.add("Stopped"); rest(); }
 
-    private void hearWords() {
+    /** How long Jarvis waits for you to start talking. */
+    static final long PATIENCE = 10000;
+    private long until;
+
+    private void hearWords() { until = SystemClock.elapsedRealtime() + PATIENCE; openEar(); }
+
+    /** Android stops listening after a few quiet seconds, so this starts again until the time is up. */
+    private void again() { int mine = turn; ui.postDelayed(() -> { if (mine == turn) openEar(); }, 250); }
+
+    private void openEar() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) { say("This tablet has no speech service, so I can't understand words yet.", this::rest); return; }
         int mine = ++turn;
         if (core != null) core.mode(CoreView.LISTEN);
@@ -196,10 +208,14 @@ public class JarvisService extends Service {
             @Override public void onEndOfSpeech() { if (mine == turn && core != null) core.mode(CoreView.THINK); }
             @Override public void onPartialResults(Bundle b) { if (mine == turn) { String s = first(b); if (!s.isEmpty() && line != null) line.setText(s); } }
             @Override public void onEvent(int t, Bundle b) { }
-            @Override public void onResults(Bundle b) { if (mine != turn) return; turn++; String s = first(b); if (s.isEmpty()) missed(); else heard(s); }
-            @Override public void onError(int e) { if (mine != turn) return; turn++; Log.add("Speech error " + e); if (e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) missed(); else say(e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ? "I need internet to understand words." : "The speech service had a problem.", JarvisService.this::rest); }
+            @Override public void onResults(Bundle b) { if (mine != turn) return; turn++; String s = first(b); if (!s.isEmpty()) heard(s); else if (SystemClock.elapsedRealtime() < until) again(); else missed(); }
+            @Override public void onError(int e) { if (mine != turn) return; turn++;
+                boolean quiet = e == SpeechRecognizer.ERROR_NO_MATCH || e == SpeechRecognizer.ERROR_SPEECH_TIMEOUT, net = e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT || e == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS;
+                if (!net && SystemClock.elapsedRealtime() < until) { again(); return; }
+                Log.add(quiet ? "Nobody spoke" : "Speech error " + e);
+                if (quiet) missed(); else say(e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ? "I need internet to understand words." : "The speech service had a problem.", JarvisService.this::rest); }
         });
-        speech.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US").putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName()));
+        speech.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US").putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName()));
     }
 
     private static String first(Bundle b) { ArrayList<String> l = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); return l == null || l.isEmpty() ? "" : l.get(0).trim(); }
@@ -227,32 +243,32 @@ public class JarvisService extends Service {
 
     private void act(Command c) {
         if (c.kind == Command.Kind.STOP) { say("Okay.", this::rest); return; }
-        if (c.kind == Command.Kind.HELP) { say("I can call someone on WhatsApp, open an app, tap a button, scroll, go back, or tell you what's on the screen.", this::rest); return; }
-        if (c.kind == Command.Kind.UNKNOWN) { say("I only know simple commands until you add my Gemini key in the app.", this::rest); return; }
-        if (getSystemService(KeyguardManager.class).isKeyguardLocked()) { say("Please unlock the tablet first.", this::rest); return; }
+        if (c.kind == Command.Kind.HELP) { say("I can call someone on WhatsApp, open an app, tap a button, scroll, go back, or tell you what's on the screen.", this::more); return; }
+        if (c.kind == Command.Kind.UNKNOWN) { say("I only know simple commands until you add my Gemini key in the app.", this::more); return; }
+        if (getSystemService(KeyguardManager.class).isKeyguardLocked()) { say("Please unlock the tablet first.", this::more); return; }
         if (c.kind == Command.Kind.OPEN) { open(c.what); return; }
         if (c.kind == Command.Kind.CALL || c.kind == Command.Kind.VIDEO) { call(c.what, c.kind == Command.Kind.VIDEO); return; }
         Hands h = Hands.on;
-        if (h == null) { say(BuildConfig.HANDS ? "Turn on Jarvis hands first, so I can see the screen." : "This version can't see the screen.", this::rest); return; }
+        if (h == null) { say(BuildConfig.HANDS ? "Turn on Jarvis hands first, so I can see the screen." : "This version can't see the screen.", this::more); return; }
         switch (c.kind) {
-            case BACK: h.performGlobalAction(Hands.GLOBAL_ACTION_BACK); say("Done.", this::rest); return;
-            case HOME: h.performGlobalAction(Hands.GLOBAL_ACTION_HOME); say("Done.", this::rest); return;
+            case BACK: h.performGlobalAction(Hands.GLOBAL_ACTION_BACK); say("Done.", this::more); return;
+            case HOME: h.performGlobalAction(Hands.GLOBAL_ACTION_HOME); say("Done.", this::more); return;
             default:
         }
-        if (h.screen() == null) { say("I stay out of this app.", this::rest); return; }
+        if (h.screen() == null) { say("I stay out of this app.", this::more); return; }
         switch (c.kind) {
-            case DOWN: case UP: say(h.scroll(c.kind == Command.Kind.DOWN) ? "Done." : "I can't scroll here.", this::rest); return;
+            case DOWN: case UP: say(h.scroll(c.kind == Command.Kind.DOWN) ? "Done." : "I can't scroll here.", this::more); return;
             case READ: {
                 List<String> w = h.words(8);
                 Log.add("Could read the screen: " + w.size() + " items");
-                say(w.isEmpty() ? "I can't read anything on this screen." : "You're in " + appName(h.app()) + ". I can see: " + String.join(", ", w) + ".", this::rest);
+                say(w.isEmpty() ? "I can't read anything on this screen." : "You're in " + appName(h.app()) + ". I can see: " + String.join(", ", w) + ".", this::more);
                 return;
             }
             case TAP: {
                 AccessibilityNodeInfo n = h.find(c.what);
-                if (n == null) { say("I can't find " + c.what + " on the screen.", this::rest); return; }
+                if (n == null) { say("I can't find " + c.what + " on the screen.", this::more); return; }
                 String name = Hands.label(n), app = h.app();
-                Runnable go = () -> { AccessibilityNodeInfo again = h.app().equals(app) ? h.find(name) : null; boolean ok = h.tap(again); Log.add("Tap: " + (ok ? "worked" : "failed")); say(ok ? "Done." : "That didn't work.", this::rest); };
+                Runnable go = () -> { AccessibilityNodeInfo again = h.app().equals(app) ? h.find(name) : null; boolean ok = h.tap(again); Log.add("Tap: " + (ok ? "worked" : "failed")); say(ok ? "Done." : "That didn't work.", ok && Command.clean(name).matches(".*\\b(call|record|voice|mic|microphone)\\b.*") ? this::rest : this::more); };
                 if (Command.risky(name) || Command.risky(c.what)) ask("Tap " + name + ". Okay?", go); else go.run();
                 return;
             }
@@ -267,7 +283,7 @@ public class JarvisService extends Service {
     }
 
     /** Android blocks apps from opening things in the background without this permission. */
-    private boolean mayOpen() { if (Settings.canDrawOverlays(this)) return true; say("Turn on Show over other apps first, so I can open things.", this::rest); return false; }
+    private boolean mayOpen() { if (Settings.canDrawOverlays(this)) return true; say("Turn on Show over other apps first, so I can open things.", this::more); return false; }
 
     private void open(String what) {
         if (!mayOpen()) return;
@@ -275,11 +291,11 @@ public class JarvisService extends Service {
         List<String> names = new ArrayList<>();
         for (ResolveInfo a : apps) names.add(a.loadLabel(getPackageManager()).toString());
         List<Integer> m = Command.match(what, names);
-        if (m.isEmpty()) { say("I can't find an app called " + what + ".", this::rest); return; }
+        if (m.isEmpty()) { say("I can't find an app called " + what + ".", this::more); return; }
         ResolveInfo a = apps.get(m.get(0));
         boolean ok = start(launch(a));
         Log.add("Open app: " + (ok ? "asked Android to open it" : "failed"));
-        say(ok ? "Opening " + names.get(m.get(0)) + "." : "Android wouldn't let me open it.", this::rest);
+        say(ok ? "Opening " + names.get(m.get(0)) + "." : "Android wouldn't let me open it.", this::more);
     }
 
     /* ---------- WhatsApp calls. It always asks first. ---------- */
@@ -289,11 +305,11 @@ public class JarvisService extends Service {
         if (Command.THIS.equals(who)) {
             Hands h = Hands.on;
             String name = h != null && Calls.WHATSAPP.equals(h.app()) ? h.textOf(Calls.WHATSAPP + ":id/conversation_contact_name") : "";
-            if (name.isEmpty()) { say("Open their WhatsApp chat first, or tell me the name.", this::rest); return; }
+            if (name.isEmpty()) { say("Open their WhatsApp chat first, or tell me the name.", this::more); return; }
             ask(kind + name + " on WhatsApp. Okay?", () -> press(video, name, 0));
             return;
         }
-        if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) { say("Allow contacts first, so I can find people.", this::rest); return; }
+        if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != android.content.pm.PackageManager.PERMISSION_GRANTED) { say("Allow contacts first, so I can find people.", this::more); return; }
         if (!mayOpen()) return;
         List<Calls.Person> all = Calls.people(this, video);
         List<String> names = new ArrayList<>();
@@ -301,7 +317,7 @@ public class JarvisService extends Service {
         for (Calls.Person p : all) { names.add(p.name); if (p.row >= 0) direct++; }
         Log.add("Contacts: " + all.size() + ", ready for direct WhatsApp calls: " + direct);
         List<Integer> m = Command.match(who, names);
-        if (m.isEmpty()) { say("I can't find " + who + " in your contacts.", this::rest); return; }
+        if (m.isEmpty()) { say("I can't find " + who + " in your contacts.", this::more); return; }
         if (m.size() > 1) {
             List<String> some = new ArrayList<>();
             for (int i : m) if (some.size() < 4 && !some.contains(names.get(i))) some.add(names.get(i));
@@ -310,8 +326,8 @@ public class JarvisService extends Service {
         Calls.Person p = all.get(m.get(0));
         ask(kind + p.name + " on WhatsApp. Okay?", () -> {
             if (p.row >= 0 && start(Calls.direct(p, video))) { Log.add("WhatsApp call: sent the direct way"); rest(); return; }
-            if (p.number == null || Hands.on == null) { say("I couldn't start the call. Turn on Jarvis hands so I can press the button.", this::rest); return; }
-            if (!start(Calls.chat(p))) { say("I couldn't open WhatsApp.", this::rest); return; }
+            if (p.number == null || Hands.on == null) { say("I couldn't start the call. Turn on Jarvis hands so I can press the button.", this::more); return; }
+            if (!start(Calls.chat(p))) { say("I couldn't open WhatsApp.", this::more); return; }
             ui.postDelayed(() -> press(video, p.name, 0), 1500);
         });
     }
@@ -327,7 +343,7 @@ public class JarvisService extends Service {
             ui.postDelayed(() -> { AccessibilityNodeInfo ok = Calls.WHATSAPP.equals(h.app()) ? h.find("call") : null; if (ok != null && "call".equalsIgnoreCase(Hands.label(ok))) h.tap(ok); rest(); }, 900);
             return;
         }
-        if (tries < 6) ui.postDelayed(() -> press(video, name, tries + 1), 700); else { Log.add("WhatsApp call: " + (there ? "no call button. Buttons here: " + h.icons() : "the right chat did not open")); say("I can't find the call button.", this::rest); }
+        if (tries < 6) ui.postDelayed(() -> press(video, name, tries + 1), 700); else { Log.add("WhatsApp call: " + (there ? "no call button. Buttons here: " + h.icons() : "the right chat did not open")); say("I can't find the call button.", this::more); }
     }
 
     /* ---------- thinking with Gemini ---------- */
@@ -348,7 +364,7 @@ public class JarvisService extends Service {
     }
 
     /** After an answer, keep listening for a moment so you can just carry on talking. */
-    private void more() { follow = true; if (sub != null) sub.setText("Still listening"); hearWords(); }
+    private void more() { follow = true; if (sub != null) sub.setText("Your turn"); hearWords(); }
 
     private void think(String said) {
         int mine = ++turn;
@@ -368,8 +384,8 @@ public class JarvisService extends Service {
                     for (String s; (s = Mind.sentence(text, false)) != null; ) speak(s, mine);
                 }), (name, args) -> onScreen(mine, name, args));
                 ui.post(() -> { if (mine != turn || !carryOn) return; String s = Mind.sentence(text, true); if (s != null && !s.isEmpty()) speak(s, mine); Log.add("Jarvis: " + Mind.tidy(shown.toString())); allSaid = true; saidOne(mine, 0); });
-            } catch (Mind.Problem e) { ui.post(() -> { if (mine == turn) say(e.getMessage(), this::rest); });
-            } catch (Exception e) { Log.add("Thinking failed: " + e); ui.post(() -> { if (mine == turn) say("Something went wrong in my head.", this::rest); }); }
+            } catch (Mind.Problem e) { ui.post(() -> { if (mine == turn) say(e.getMessage(), this::more); });
+            } catch (Exception e) { Log.add("Thinking failed: " + e); ui.post(() -> { if (mine == turn) say("Something went wrong in my head. Say it again?", this::more); }); }
         }, "mind").start();
     }
 
@@ -436,21 +452,6 @@ public class JarvisService extends Service {
 
     private List<ResolveInfo> apps() { return getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0); }
     private static Intent launch(ResolveInfo a) { return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(a.activityInfo.packageName, a.activityInfo.name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); }
-
-    /** Prefers a clear British man's voice when the tablet has one. */
-    private void pickVoice() {
-        voice.setLanguage(Locale.UK);
-        try {
-            Voice best = null; int top = -1;
-            for (Voice v : voice.getVoices()) {
-                if (!v.getLocale().getLanguage().equals("en") || v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)) continue;
-                String n = v.getName();
-                int s = v.getQuality() + (v.getLocale().getCountry().equals("GB") ? 200 : 0) + (n.matches(".*(rjs|gbb|gbd).*") ? 300 : 0) - (v.isNetworkConnectionRequired() ? 50 : 0);
-                if (s > top) { top = s; best = v; }
-            }
-            if (best != null) { voice.setVoice(best); Log.add("Voice: " + best.getName()); }
-        } catch (RuntimeException e) { Log.add("Using the normal voice"); }
-    }
 
     /* ---------- talking and showing ---------- */
 

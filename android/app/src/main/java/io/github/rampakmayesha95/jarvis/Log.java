@@ -15,5 +15,6 @@ final class Log {
         synchronized (LINES) { LINES.addLast(new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + "  " + s); while (LINES.size() > 80) LINES.removeFirst(); }
         new Handler(Looper.getMainLooper()).post(() -> { if (changed != null) changed.run(); });
     }
+    static void clear() { synchronized (LINES) { LINES.clear(); } }
     static String all() { synchronized (LINES) { return String.join("\n", LINES); } }
 }

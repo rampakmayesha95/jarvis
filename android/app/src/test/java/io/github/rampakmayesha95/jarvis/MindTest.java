@@ -77,6 +77,8 @@ public class MindTest {
         assertFalse(String.join("", Mind.FREE).matches(".*(neon|carbon|argon|pro).*"));
     }
 
+    @Test public void anEmptyAnswerGetsOneMoreTry() throws Exception { answers.add(""); answers.add(text("Here.")); say("hi", (n, a) -> ""); assertEquals("Here.", heard); assertEquals(2, asked.size()); }
+
     @Test public void saysWhenTheKeyIsBad() throws Exception {
         assertNull(Mind.check("good")); assertTrue(Mind.check("bad-key-123").contains("didn't accept"));
         Mind.box(RuntimeEnvironment.getApplication()).edit().putString("key", "bad").commit();

@@ -76,4 +76,73 @@ public class TalkTest {
 
     @Test public void needsHandsToSee() { hear("what's on my screen"); assertTrue(Log.all().contains("Turn on Jarvis hands first")); }
     @Test public void stopButtonForgets() { hear("call mum"); c.get().cancel(); hear("yes"); assertNull(shadowOf(app).getNextStartedActivity()); }
+
+    /* ---------- patience, with a pretend speech service ---------- */
+
+    private static void pass(long ms) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms)); }
+    private static org.robolectric.shadows.ShadowSpeechRecognizer ear() { return shadowOf(org.robolectric.shadows.ShadowSpeechRecognizer.getLatestSpeechRecognizer()); }
+
+    private void speechService() {
+        android.content.ComponentName n = new android.content.ComponentName("ears", "ears.Service");
+        shadowOf(app.getPackageManager()).addServiceIfNotPresent(n);
+        shadowOf(app.getPackageManager()).addIntentFilterForService(n, new android.content.IntentFilter(android.speech.RecognitionService.SERVICE_INTERFACE));
+        pass(70000); c.get().cancel(); Log.clear();
+        c.get().onStartCommand(new Intent(app, JarvisService.class).setAction(JarvisService.TALK), 0, 2); pass(3000);
+    }
+    private static void quiet() { ear().triggerOnError(android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT); pass(300); }
+
+    @Test public void waitsTenSecondsBeforeGivingUp() {
+        speechService();
+        Object first = org.robolectric.shadows.ShadowSpeechRecognizer.getLatestSpeechRecognizer();
+        pass(4000); quiet();
+        assertNotSame("listens again", first, org.robolectric.shadows.ShadowSpeechRecognizer.getLatestSpeechRecognizer());
+        assertFalse(Log.all().contains("didn't catch"));
+        pass(7000); quiet();
+        assertTrue(Log.all().contains("I didn't catch that"));
+    }
+
+    @Test public void hearsYouAfterALongPause() {
+        speechService(); pass(4000); quiet(); pass(3000);
+        android.os.Bundle b = new android.os.Bundle(); b.putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, new java.util.ArrayList<>(java.util.Arrays.asList("call mum")));
+        ear().triggerOnResults(b); pass(500);
+        assertTrue(Log.all().contains("Calling Mum on WhatsApp. Okay?"));
+    }
+
+    @Test public void keepsListeningAfterSomethingFails() {
+        speechService(); c.get().heard("what's on my screen");
+        Object before = org.robolectric.shadows.ShadowSpeechRecognizer.getLatestSpeechRecognizer();
+        pass(61000);
+        assertNotSame(before, org.robolectric.shadows.ShadowSpeechRecognizer.getLatestSpeechRecognizer());
+    }
+
+    @Test public void stopEndsTheWait() {
+        speechService(); quiet(); c.get().cancel();
+        Object last = org.robolectric.shadows.ShadowSpeechRecognizer.getLatestSpeechRecognizer(); pass(15000);
+        assertSame(last, org.robolectric.shadows.ShadowSpeechRecognizer.getLatestSpeechRecognizer());
+    }
+
+    private int ears() { return System.identityHashCode(org.robolectric.shadows.ShadowSpeechRecognizer.getLatestSpeechRecognizer()); }
+
+    @Test public void staysForTheNextCommandAfterOpeningAnApp() {
+        android.content.pm.ResolveInfo y = new android.content.pm.ResolveInfo(); y.activityInfo = new android.content.pm.ActivityInfo(); y.activityInfo.packageName = "yt"; y.activityInfo.name = "yt.Main"; y.activityInfo.applicationInfo = new android.content.pm.ApplicationInfo(); y.activityInfo.applicationInfo.packageName = "yt"; y.nonLocalizedLabel = "YouTube";
+        shadowOf(app.getPackageManager()).addResolveInfoForIntent(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), y);
+        speechService(); int before = ears();
+        c.get().heard("open YouTube"); assertEquals("yt", shadowOf(app).getNextStartedActivity().getComponent().getPackageName());
+        pass(61000); assertNotEquals("listening again", before, ears());
+        android.os.Bundle b = new android.os.Bundle(); b.putStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION, new java.util.ArrayList<>(java.util.Arrays.asList("call mum")));
+        ear().triggerOnResults(b); pass(500); assertTrue(Log.all().contains("Calling Mum on WhatsApp. Okay?"));
+    }
+
+    @Test public void thanksEndsTheChat() { speechService(); c.get().heard("that's all, thanks Jarvis"); int n = ears(); pass(61000); assertEquals(Log.all(), n, ears()); }
+
+    @Test public void knowsWhenYouAreDone() {
+        for (String w : new String[]{"stop", "never mind", "thanks", "okay thank you", "that's all for now", "that's all, thanks Jarvis", "bye"}) assertEquals(w, Command.Kind.STOP, Command.parse(w).kind);
+        for (String w : new String[]{"stop the music", "that's it, I quit my degree", "thank my lecturer for me", "nothing works today"}) assertNotEquals(w, Command.Kind.STOP, Command.parse(w).kind);
+    }
+
+    @Test public void soundsLikeAMan() {
+        int rjs = Voices.score("en-gb-x-rjs-local", "GB", 400, false);
+        for (String woman : new String[]{"en-gb-x-gba-local", "en-GB-language", "en-us-x-sfg-local", "en-us-x-tpf-local", "en-GB-SMTf00", "en-us-x-female"}) assertTrue(woman, rjs > Voices.score(woman, "GB", 500, false) && Voices.score("en-us-x-iom-local", "US", 300, false) > Voices.score(woman, "GB", 500, false));
+        assertTrue(rjs > Voices.score("en-gb-x-gbd-local", "GB", 400, false));
+    }
 }

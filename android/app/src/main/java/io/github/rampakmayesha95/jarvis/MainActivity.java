@@ -28,6 +28,7 @@ import androidx.browser.customtabs.CustomTabsIntent;
 public class MainActivity extends Activity {
     private LinearLayout page;
     private TextView log;
+    private android.speech.tts.TextToSpeech voice;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -41,6 +42,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onResume() { super.onResume(); draw(); Log.changed = () -> { if (log != null) log.setText(Log.all()); }; }
+    @Override protected void onDestroy() { if (voice != null) voice.shutdown(); super.onDestroy(); }
     @Override protected void onPause() { Log.changed = null; super.onPause(); }
     @Override public void onRequestPermissionsResult(int c, String[] p, int[] r) { super.onRequestPermissionsResult(c, p, r); if (r.length > 0 && r[0] != PackageManager.PERMISSION_GRANTED && !shouldShowRequestPermissionRationale(p[0])) startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); draw(); }
 
@@ -69,6 +71,7 @@ public class MainActivity extends Activity {
         if (BuildConfig.HANDS) row("Jarvis hands", "To see the screen and tap", Hands.on != null, this::hands);
 
         mind();
+        sound();
         head("Try it");
         boolean on = JarvisService.on != null;
         LinearLayout acts = new LinearLayout(this);
@@ -97,6 +100,35 @@ public class MainActivity extends Activity {
         add(copy, "Copy results", false, () -> { getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Jarvis test", report())); Log.add("Copied"); });
         page.addView(copy);
         page.addView(set(Look.text(this, 13, Look.SOFT), "\nThe results can show names and words from your screen. Check them before you share."));
+    }
+
+    /** Lets you hear the voices and keep the one you like. */
+    private void sound() {
+        head("Its voice");
+        LinearLayout p = Look.panel(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        TextView now = Look.text(this, 13, Look.SOFT);
+        String saved = Mind.box(this).getString("voice", "");
+        now.setText(saved.isEmpty() ? "A British man, if your tablet has one. Turn up the media volume to hear it." : "You picked " + saved);
+        now.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        p.addView(now);
+        LinearLayout a = new LinearLayout(this); a.setPadding(0, Look.dp(this, 12), 0, 0);
+        add(a, "Hear it", false, () -> hear(now, false));
+        add(a, "Try another voice", false, () -> hear(now, true));
+        p.addView(a);
+        page.addView(p);
+    }
+
+    private void hear(TextView now, boolean next) {
+        if (voice == null) { voice = new android.speech.tts.TextToSpeech(this, s -> runOnUiThread(() -> { if (s == android.speech.tts.TextToSpeech.SUCCESS) { Voices.use(voice, this); sample(now, next); } else { now.setText("This tablet has no voice for speaking."); voice = null; } }), Voices.ENGINE); return; }
+        sample(now, next);
+    }
+
+    private void sample(TextView now, boolean next) {
+        android.speech.tts.Voice v = next ? Voices.next(voice, this) : Voices.use(voice, this);
+        now.setText(v == null ? "I can only find the tablet's normal voice. Install Speech Services by Google from the Play Store for more." : "Now playing " + v.getName() + (next ? ". It is saved." : ""));
+        voice.speak("Good evening, boss. Jarvis here, ready when you are.", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "sample");
+        if (next && JarvisService.on != null) JarvisService.on.newVoice();
     }
 
     private void mind() {
