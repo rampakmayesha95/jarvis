@@ -353,6 +353,7 @@ const spectrum = makeSpectrum({ feed, h, icon, group, page, openSheet, closeShee
   addTasks: list => S.change(list.map(t => logged('add', 'Tasks', t.id, { id: t.id, 'project id': '', title: t.title, 'due date': t.due, priority: 'Normal', done: 'FALSE' }, `Added task from Spectrum: ${t.title}`))).then(() => toast(`Added ${list.length} task${list.length > 1 ? 's' : ''}`), () => toast('This device could not store the tasks.')),
   toDrive: async (file, kind, work) => { const r = await F.upload(file, kind, work); if (kind) { closeSheet(true); location.hash = `#${kind === 'document' ? 'doc' : 'sheet'}/${r.id}`; } } });
 // Every page, and the ones you chose for the bottom bar. More always stays, so nothing can get lost.
+const VERSION = 17; // the same number as in sw.js
 const PAGES = [['today', 'Today', 'today', 'What is due'], ['projects', 'Projects', 'projects', 'Tasks and notes'], ['internships', 'Jobs', 'work', 'Your internship list'], ['ask', 'Ask', 'chat', 'Free AI chat'], ['spectrum', 'Spectrum', 'cap', 'Courses, deadlines and handing in'], ['files', 'Files', 'grid', 'Write and edit Docs and Sheets'], ['learn', 'Learn', 'learn', 'Short lessons']], MOST = 4;
 const inBar = () => { const l = local.get('bar'), ok = Array.isArray(l) ? [...new Set(l)].filter(k => PAGES.some(p => p[0] === k)).slice(0, MOST) : []; return ok.length ? ok : ['today', 'projects', 'internships', 'ask']; };
 const ordered = () => { const b = inBar(); return [...b.map(k => PAGES.find(p => p[0] === k)), ...PAGES.filter(p => !b.includes(p[0]))]; };
@@ -363,7 +364,16 @@ const barSettings = () => { const b = inBar(); return h('section', { class: 'bar
   h('button', { class: 't-check', role: 'checkbox', 'aria-checked': String(on), 'aria-label': `${t} in the bar`, id: 'bar-' + k, onclick: () => swap(k) }, icon('today')), h('span', { class: 'set' }, icon(i), t),
   on && h('button', { class: 'arrow', id: 'bar-up-' + k, 'aria-label': `Move ${t} earlier`, disabled: !at, onclick: () => move(k, -1) }, icon('up')), on && h('button', { class: 'arrow', id: 'bar-down-' + k, 'aria-label': `Move ${t} later`, disabled: at === b.length - 1, onclick: () => move(k, 1) }, icon('fall'))); })),
   h('p', { class: 'note' }, `Tick up to ${MOST} pages and use the arrows to change their order. More always stays. This is saved on this device only.`)); };
-const morePage = () => page('More', null, h('section', {}, h('div', { class: 'panel' }, PAGES.filter(p => !inBar().includes(p[0])).map(([k, t, i, d]) => h('div', { class: 'row' }, h('span', { class: 'mark' }, icon(i)), h('a', { class: 'open', href: '#' + k, id: 'more-' + k }, h('span', { class: 'what' }, h('b', {}, t), h('small', {}, d)), icon('go')))))), barSettings(), h('section', {}, h('h2', {}, 'Colour'), colours()));
+const morePage = () => page('More', null, h('section', {}, h('div', { class: 'panel' }, PAGES.filter(p => !inBar().includes(p[0])).map(([k, t, i, d]) => h('div', { class: 'row' }, h('span', { class: 'mark' }, icon(i)), h('a', { class: 'open', href: '#' + k, id: 'more-' + k }, h('span', { class: 'what' }, h('b', {}, t), h('small', {}, d)), icon('go')))))), barSettings(), h('section', {}, h('h2', {}, 'Colour'), colours()), h('section', {}, h('h2', {}, 'App'), h('div', { class: 'panel' }, h('div', { class: 'row' }, h('span', { class: 'mark' }, icon('sync')), h('button', { class: 'open', id: 'update', onclick: update }, h('span', { class: 'what' }, h('b', {}, 'Check for updates'), h('small', {}, `Version ${VERSION}`)))))));
+// Asks the website which version is newest, then moves to it.
+async function update() {
+  toast('Checking');
+  try {
+    const r = await fetch('sw.js', { cache: 'no-store' }), now = Number(/jarvis-shell-(\d+)/.exec(r.ok ? await r.text() : '')?.[1]); if (!now) throw 0;
+    if (now === VERSION) return toast('You have the newest version.');
+    const reg = await navigator.serviceWorker?.getRegistration(); await reg?.update(); toast(`Version ${now} is ready.`, () => location.reload(), 'Reload');
+  } catch { toast(navigator.onLine ? 'Could not check. Try again.' : 'You are offline.'); }
+}
 
 let lastView = '';
 function render() {
@@ -391,8 +401,14 @@ aiBack?.then(m => { chat.show(); toast(m); });
 S.start(); spectrum.wake(); document.addEventListener('visibilitychange', () => { if (!document.hidden) spectrum.wake(); });
 navigator.storage?.persist?.();
 setInterval(() => { if (!document.hidden && !sheet.open && !g.token() && state.status === 'idle') { state.status = 'signin'; render(); } }, 5000);
+// Tablets keep the app open for days, so look for a new version each time you come back, and switch to it when nothing is in the middle.
 if ('serviceWorker' in navigator) {
-  const had = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.register('sw.js').catch(() => {});
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had) toast('A new version is ready.', () => location.reload(), 'Reload'); });
+  let had = !!navigator.serviceWorker.controller, fresh = false, touched = Date.now();
+  const sw = navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => null), look = () => sw.then(r => r?.update()).catch(() => {});
+  const free = () => ['', 'today', 'projects', 'project', 'internships', 'more', 'spectrum', 'files', 'learn'].includes(location.hash.slice(1).split('/')[0]) && !sheet.open && !dragging && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) && (document.hidden || Date.now() - touched > 4000);
+  const turnOver = () => { if (fresh && free()) { fresh = false; location.reload(); } };
+  for (const e of ['pointerdown', 'keydown', 'scroll']) addEventListener(e, () => { touched = Date.now(); }, { passive: true, capture: true });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!had) { had = true; return; } fresh = true; if (!free()) toast('A new version is ready.', () => location.reload(), 'Reload'); turnOver(); });
+  document.addEventListener('visibilitychange', () => { turnOver(); if (!document.hidden) look(); });
+  setInterval(turnOver, 3000); setInterval(look, 18e5);
 }
