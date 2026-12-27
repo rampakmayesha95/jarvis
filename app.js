@@ -40,8 +40,12 @@ const byDue = (a, b) => (a.kind === 'date' ? a.day * 1440 + (a.min ?? 1439) : 1e
 const dayWord = (day, n) => (day === n.day ? 'today' : day === n.day + 1 ? 'tomorrow' : day > n.day && day < n.day + 7 ? 'on ' + weekday(day) : 'on ' + short(day));
 const when = (d, n) => (d.kind === 'none' ? '' : d.kind === 'unknown' ? d.raw : (d.day === n.day ? (d.min === null ? 'Today' : '') : d.day > n.day && d.day <= n.day + 6 ? weekday(d.day).slice(0, 3) : short(d.day)) + (d.min === null ? '' : ' ' + clock(d.min))).trim();
 
-const paint = () => { document.documentElement.dataset.color = local.get('color') || 'green'; }; paint();
-const colours = () => { const e = h('div', { class: 'colours', role: 'radiogroup', 'aria-label': 'Colour' }, [['green', 'Green'], ['blue', 'Blue'], ['plum', 'Plum'], ['clay', 'Clay'], ['mono', 'Black']].map(([k, t]) => h('button', { type: 'button', role: 'radio', 'data-color': k, 'aria-checked': String(k === (local.get('color') || 'green')), onclick: () => { local.set('color', k); paint(); e.replaceWith(colours()); } }, h('i'), t))); return e; };
+const theme = () => local.get('theme') || 'core';
+const paint = () => { // the phone's top bar follows the theme
+  const c = document.documentElement.dataset.color = theme(), [light, dark] = document.querySelectorAll('meta[name=theme-color]');
+  light.content = c === 'core' ? '#e4eaef' : '#ebebea'; dark.content = c === 'core' ? '#070d12' : '#101010';
+}; paint();
+const colours = () => { const e = h('div', { class: 'colours', role: 'radiogroup', 'aria-label': 'Colour' }, [['core', 'Core'], ['green', 'Green'], ['blue', 'Blue'], ['plum', 'Plum'], ['clay', 'Clay'], ['mono', 'Black']].map(([k, t]) => h('button', { type: 'button', role: 'radio', 'data-color': k, 'aria-checked': String(k === theme()), onclick: () => { local.set('theme', k); paint(); e.replaceWith(colours()); } }, h('i'), t))); return e; };
 
 /* ---------- saving ---------- */
 const logged = (kind, tab, key, set, text) => ({ kind, tab, key, set, text });
