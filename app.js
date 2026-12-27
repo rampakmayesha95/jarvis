@@ -1,7 +1,7 @@
 import * as g from './lib/google.js';
 import * as S from './lib/sync.js';
 import * as ai from './lib/ai.js';
-import { makeChat } from './lib/chat.js';
+import { makeChat, pretty } from './lib/chat.js';
 import { makeLearn } from './lib/learn.js';
 import { now, readDate, passed, iso, nice, short, weekday, long, clock, quickAdd } from './lib/dates.js';
 
@@ -21,7 +21,7 @@ function h(tag, props, ...kids) {
   e.append(...kids.flat(9).filter(x => x !== null && x !== undefined && x !== false && x !== ''));
   return e;
 }
-const ICONS = { note: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5', learn: 'M4 5h5a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H4zM20 5h-5a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h6z', up: 'M12 19V5M6 11l6-6 6 6', down: 'M7 10l5 5 5-5', stop: 'M7 7h10v10H7z', chat: 'M4 5h16v11H10l-5 4v-4H4z', today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', out: 'M8 16L17 7M9 7h8v8', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
+const ICONS = { idea: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z', note: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5', learn: 'M4 5h5a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H4zM20 5h-5a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h6z', up: 'M12 19V5M6 11l6-6 6 6', down: 'M7 10l5 5 5-5', stop: 'M7 7h10v10H7z', chat: 'M4 5h16v11H10l-5 4v-4H4z', today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', out: 'M8 16L17 7M9 7h8v8', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
 function icon(name) {
   const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p); return s;
@@ -190,6 +190,23 @@ function makeTasks(items, about) {
 }
 const chat = makeChat({ h, icon, openSheet, closeSheet, toast, shares, makeTasks, keepNote: (text, about) => editNote(null, { text, about: about || '', kind: jobs().some(j => j.key && j.key === about) ? 'Cover letter' : 'Note' }), decide: act => bismillah('before you decide', goOn('Bismillah, continue', act)) });
 
+/* ---------- suggestions: an AI proposes, you decide ---------- */
+const suggestions = () => S.view('Suggestions').filter(x => !x.v['deleted at'] && !x.v.answer.trim());
+const answerTo = (x, answer) => logged('edit', 'Suggestions', x.key, { answer }, `${answer === 'Accepted' ? 'Accepted' : 'Dismissed'} suggestion: ${x.v.title}`);
+function dismiss(x) { closeSheet(true); S.change([answerTo(x, 'Dismissed')]); toast('Dismissed', () => S.change([{ ...answerTo(x, ''), text: `Brought back suggestion: ${x.v.title}` }])); }
+function openIdea(x) {
+  const v = x.v, note = v.kind === 'Note', d = readDate(v['due date']), known = projects().some(p => p.key === v.about), about = projects().find(p => p.key === v.about)?.v.name || jobs().find(j => j.key && j.key === v.about)?.v.Company;
+  // The new id comes from the suggestion's id, so accepting on two devices still adds it once.
+  const accept = () => { const id = (note ? 'n-' : 't-') + x.key; closeSheet(true);
+    S.change([answerTo(x, 'Accepted'), note ? logged('add', 'Notes', id, { id, about: v.about, kind: 'Note', title: v.title, text: v.text }, `Added note: ${v.title}`) : logged('add', 'Tasks', id, { id, 'project id': known ? v.about : '', title: v.title, 'due date': v['due date'], priority: 'Normal', done: 'FALSE' }, `Added task: ${v.title}`)]).then(() => toast(note ? 'Note saved' : 'Task added'), () => toast('This device could not store the change.')); };
+  openSheet(v.title, [h('p', { class: 'lead' }, [`From ${v.from || 'an AI'}`, about, d.kind === 'date' ? `due ${long(d.day)}${d.min === null ? '' : ' at ' + clock(d.min)}` : d.kind === 'unknown' && `due "${d.raw}"`].filter(Boolean).join(', ')), h('div', { class: 'text' }, pretty(h, v.text)), h('button', { class: 'btn main', onclick: accept }, note ? 'Save this note' : 'Add to my tasks'), h('button', { class: 'btn', onclick: () => dismiss(x) }, 'No thanks')]);
+}
+const ideaRow = x => h('div', { class: 'row' }, h('span', { class: 'mark' }, icon('idea')), h('button', { class: 'open', id: 's-' + x.key, onclick: () => openIdea(x) }, h('span', { class: 'what' }, h('b', {}, x.v.title), h('small', {}, `${x.v.kind === 'Note' ? 'Note' : 'Task'} from ${x.v.from || 'an AI'}`))));
+function ideas(n) {
+  const all = suggestions(), brief = all.filter(x => x.v.kind === 'Brief' && x.v.day === iso(n.day)).at(-1), rest = all.filter(x => x.v.kind !== 'Brief');
+  return [brief && h('section', { class: 'brief' }, h('h2', {}, 'Your morning brief'), h('div', { class: 'panel answer' }, h('header', {}, `From ${brief.v.from || 'an AI'}`), h('div', { class: 'text' }, pretty(h, brief.v.text)), h('button', { class: 'btn small', id: 'brief-done', onclick: () => dismiss(brief) }, 'Got it'))), rest.length ? group('Suggested for you', rest.map(ideaRow)) : null];
+}
+
 /* ---------- screens ---------- */
 function statusText() {
   const waiting = state.ops.some(o => !o.state);
@@ -273,7 +290,7 @@ function today() {
     h('div', { class: 'focus' }, notices(), h('div', { class: 'deck' + (left > 2 ? ' more' : left > 1 ? ' two' : '') }, card),
       state.loaded && h('div', { class: 'tiles' }, h('a', { class: 'tile glass', href: '#internships' }, h('span', { class: 'n' }, sent, h('small', {}, `of ${all.length}`)), h('div', {}, h('b', {}, 'Internships applied'), h('div', { class: 'prog' }, segs(all.length ? sent / all.length : 0, 12, `${sent} of ${all.length} applied`)))),
         next ? h('button', { class: 'tile next', onclick: () => (next.job ? editJob(next) : editTask(next)) }, h('b', {}, next.job ? next.v.Company : next.v.title), h('span', {}, next.job ? 'Closes' : next.project, h('br'), when(next.d, n))) : h('button', { class: 'tile next', onclick: quick }, h('b', {}, 'Add something new'), h('span', {}, 'Quick add')))),
-    h('div', { class: 'lists' }, state.loaded && groups.map(([t, l, c]) => (c && !l.length ? null : group(t, l.map(x => (x.job ? jobRow(x, n, true) : taskRow(x, n))), 'Nothing here', c)))));
+    h('div', { class: 'lists' }, state.loaded && ideas(n), state.loaded && groups.map(([t, l, c]) => (c && !l.length ? null : group(t, l.map(x => (x.job ? jobRow(x, n, true) : taskRow(x, n))), 'Nothing here', c)))));
 }
 const page = (title, act, ...body) => h('div', { class: 'page' }, h('div', { class: 'top' }, h('h1', {}, title), syncBar()), notices(), act, ...body);
 const segs = (part, count, label) => h('div', { class: 'seg', role: 'img', 'aria-label': label }, Array.from({ length: count }, (_, i) => h('i', { class: i < Math.round(part * count) || (part > 0 && !i) ? 'on' : '' })));
