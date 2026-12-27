@@ -1,0 +1,27 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'io.github.rampakmayesha95.jarvis'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'io.github.rampakmayesha95.jarvis'
+        minSdk 26
+        targetSdk 35
+        versionCode 1
+        versionName '0.1 test'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    // The signing key is never kept in this repo.
+    signingConfigs { release { if (System.getenv('JARVIS_KEY')) { storeFile file(System.getenv('JARVIS_KEY')); storePassword System.getenv('JARVIS_KEY_PASS'); keyAlias 'jarvis'; keyPassword System.getenv('JARVIS_KEY_PASS') } } }
+    buildTypes { release { minifyEnabled false; if (System.getenv('JARVIS_KEY')) signingConfig signingConfigs.release } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    packaging { jniLibs { useLegacyPackaging true } }
+    androidResources { noCompress 'onnx' }
+    testOptions { unitTests { includeAndroidResources true; all { maxHeapSize '2g'; systemProperty 'robolectric.graphicsMode', 'NATIVE'; systemProperty 'wavs', System.getenv('WAVS') ?: ''; if (System.getenv('MAVEN_COPY')) systemProperty 'robolectric.dependency.repo.url', System.getenv('MAVEN_COPY'); systemProperty 'shots', System.getenv('SHOTS') ?: '' } } }
+}
+dependencies {
+    implementation 'androidx.browser:browser:1.8.0'
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
+    testImplementation 'com.microsoft.onnxruntime:onnxruntime:1.22.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.16'
+}
