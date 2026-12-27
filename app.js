@@ -24,7 +24,7 @@ function h(tag, props, ...kids) {
   e.append(...kids.flat(9).filter(x => x !== null && x !== undefined && x !== false && x !== ''));
   return e;
 }
-const ICONS = { grid: 'M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14', cap: 'M2 9l10-5 10 5-10 5zM6 11.5V16c3 3 9 3 12 0v-4.5', more: 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z', idea: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z', note: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5', learn: 'M4 5h5a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H4zM20 5h-5a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h6z', up: 'M12 19V5M6 11l6-6 6 6', down: 'M7 10l5 5 5-5', stop: 'M7 7h10v10H7z', chat: 'M4 5h16v11H10l-5 4v-4H4z', today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', out: 'M8 16L17 7M9 7h8v8', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
+const ICONS = { go: 'M9 6l6 6-6 6', grid: 'M4 5h16v14H4zM4 10h16M4 14.5h16M10 5v14', cap: 'M2 9l10-5 10 5-10 5zM6 11.5V16c3 3 9 3 12 0v-4.5', more: 'M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z', idea: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z', note: 'M6 3h9l4 4v14H6zM9 12h7M9 16h5', learn: 'M4 5h5a3 3 0 0 1 3 3v12a2 2 0 0 0-2-2H4zM20 5h-5a3 3 0 0 0-3 3v12a2 2 0 0 1 2-2h6z', up: 'M12 19V5M6 11l6-6 6 6', down: 'M7 10l5 5 5-5', stop: 'M7 7h10v10H7z', chat: 'M4 5h16v11H10l-5 4v-4H4z', today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', out: 'M8 16L17 7M9 7h8v8', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
 function icon(name) {
   const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p); return s;
@@ -43,7 +43,7 @@ const when = (d, n) => (d.kind === 'none' ? '' : d.kind === 'unknown' ? d.raw : 
 const theme = () => local.get('theme') || 'core';
 const paint = () => { // the phone's top bar follows the theme
   const c = document.documentElement.dataset.color = theme(), [light, dark] = document.querySelectorAll('meta[name=theme-color]');
-  light.content = c === 'core' ? '#e4eaef' : '#ebebea'; dark.content = c === 'core' ? '#070d12' : '#101010';
+  light.content = c === 'core' ? '#f1f5f8' : '#f5f5f4'; dark.content = c === 'core' ? '#080e13' : '#0f0f0f';
 }; paint();
 const colours = () => { const e = h('div', { class: 'colours', role: 'radiogroup', 'aria-label': 'Colour' }, [['core', 'Core'], ['green', 'Green'], ['blue', 'Blue'], ['plum', 'Plum'], ['clay', 'Clay'], ['mono', 'Black']].map(([k, t]) => h('button', { type: 'button', role: 'radio', 'data-color': k, 'aria-checked': String(k === theme()), onclick: () => { local.set('theme', k); paint(); e.replaceWith(colours()); } }, h('i'), t))); return e; };
 
@@ -288,7 +288,7 @@ function today() {
   const late = x => !x.job && passed(x.d, n), f = first(list, n);
   const groups = [['Late', list.filter(late), 'late'], ['Today', list.filter(x => !late(x) && x.d.day === n.day)], ['Next 7 days', list.filter(x => x.d.day > n.day)]];
   const time = f && (f.d.min !== null ? ` at ${clock(f.d.min)}` : '');
-  const rest = list.filter(x => x.key !== f?.key), next = rest.length ? first(rest, n) || rest[0] : null, all = jobs(), sent = all.filter(j => !['Not applied', 'Other'].includes(j.status)).length;
+  const all = jobs(), sent = all.filter(j => !['Not applied', 'Other'].includes(j.status)).length;
   const hero = f ? [h('div', { class: 'tag' }, h('span', {}, `${f.job ? 'Closes' : late(f) ? 'Was due' : 'Due'} ${dayWord(f.d.day, n)}${time}`), icon(f.job ? 'work' : 'today')),
     h('h1', {}, f.job ? `Apply to ${f.v.Company}` : f.v.title), h('p', {}, f.job ? (/^yes/i.test(f.v['Cover letter ready']) ? 'Your cover letter is ready' : f.v.Role) : f.project),
     (f.job || f.v.priority === 'High') && h('p', { class: 'bis' }, 'Say Bismillah before you start'),
@@ -297,11 +297,18 @@ function today() {
   const card = h('section', { class: 'hero' + (dealt ? ' deal' : '') }, hero); dealt = false; if (f) swipe(card, f);
   const left = f ? list.filter(x => !skipped(n).includes(x.key)).length : 0;
   return h('div', { class: 'today' }, h('div', { class: 'top' }, h('div', { class: 'date' }, `${weekday(n.day)}, ${short(n.day)}`, state.loaded && h('small', {}, list.length ? `${list.length} to clear this week` : 'All clear')), syncBar()),
-    h('div', { class: 'focus' }, notices(), h('div', { class: 'deck' + (left > 2 ? ' more' : left > 1 ? ' two' : '') }, card),
-      state.loaded && h('div', { class: 'tiles' }, h('a', { class: 'tile glass', href: '#internships' }, h('span', { class: 'n' }, sent, h('small', {}, `of ${all.length}`)), h('div', {}, h('b', {}, 'Internships applied'), h('div', { class: 'prog' }, segs(all.length ? sent / all.length : 0, 12, `${sent} of ${all.length} applied`)))),
-        next ? h('button', { class: 'tile next', onclick: () => (next.job ? editJob(next) : editTask(next)) }, h('b', {}, next.job ? next.v.Company : next.v.title), h('span', {}, next.job ? 'Closes' : next.project, h('br'), when(next.d, n))) : h('button', { class: 'tile next', onclick: quick }, h('b', {}, 'Add something new'), h('span', {}, 'Quick add')))),
+    h('div', { class: 'focus' }, notices(), state.loaded && h('ul', { class: 'week', 'aria-label': 'This week' }, Array.from({ length: 7 }, (_, i) => { const d = n.day + i, c = list.filter(x => x.d.day === d).length; return h('li', { class: (i ? '' : 'now ') + (c ? 'd' + Math.min(c, 3) : ''), 'aria-label': `${weekday(d)}, ${c} due` }, weekday(d).slice(0, 3), h('b', {}, short(d).split(' ')[0]), h('i', {})); })), h('div', { class: 'deck' + (left > 2 ? ' more' : left > 1 ? ' two' : '') }, card),
+      state.loaded && all.length > 0 && h('div', { class: 'tiles' }, h('a', { class: 'tile panel gauge', href: '#internships' }, core(sent / all.length, sent), h('span', { class: 'what' }, h('b', {}, 'Internships applied'), h('small', {}, `${sent} of ${all.length}`)), icon('go')))),
     h('div', { class: 'lists' }, state.loaded && ideas(n), state.loaded && groups.map(([t, l, c]) => (c && !l.length ? null : group(t, l.map(x => (x.job ? jobRow(x, n, true) : taskRow(x, n))), 'Nothing here', c)))));
 }
+// The power core as a meter: ten parts light up as the share grows.
+const core = (part, words) => {
+  const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), P = (q, a) => [100 + q * Math.sin(a * Math.PI / 180), 100 - q * Math.cos(a * Math.PI / 180)].map(x => x.toFixed(1)).join(' ');
+  s.setAttribute('viewBox', '0 0 200 200'); s.setAttribute('class', 'core'); s.setAttribute('aria-hidden', 'true');
+  for (let i = 0; i < 10; i++) { const p = document.createElementNS(ns, 'path'), a = i * 36 + 4, b = a + 28; p.setAttribute('d', `M${P(94, a)}A94 94 0 0 1 ${P(94, b)}L${P(68, b)}A68 68 0 0 0 ${P(68, a)}Z`); if (i < Math.round(part * 10) || (part > 0 && !i)) p.setAttribute('class', 'on'); s.append(p); }
+  if (words !== undefined) { const t = document.createElementNS(ns, 'text'); t.setAttribute('x', 100); t.setAttribute('y', 118); t.setAttribute('font-size', 52); t.textContent = words; s.append(t); } else { const c = document.createElementNS(ns, 'circle'); c.setAttribute('cx', 100); c.setAttribute('cy', 100); c.setAttribute('r', 34); s.append(c); }
+  return s;
+};
 const page = (title, act, ...body) => h('div', { class: 'page' }, h('div', { class: 'top' }, h('h1', {}, title), syncBar()), notices(), act, ...body);
 const segs = (part, count, label) => h('div', { class: 'seg', role: 'img', 'aria-label': label }, Array.from({ length: count }, (_, i) => h('i', { class: i < Math.round(part * count) || (part > 0 && !i) ? 'on' : '' })));
 const bar = v => { const m = /^\s*(\d+(?:\.\d+)?)\s*%?\s*$/.exec(v); return m && h('div', { class: 'prog' }, segs(Math.min(100, +m[1]) / 100, 16, 'Progress'), h('span', {}, `${m[1]}%`)); };
@@ -327,9 +334,9 @@ let find = '', type = 'All';
 function jobsPage() {
   const n = now(), q = find.trim().toLowerCase(), list = jobs().filter(j => (type === 'All' || j.v.Type.trim().toLowerCase() === type.toLowerCase()) && (!q || ['Company', 'Role', 'Office area', 'Notes', 'Type'].some(c => (j.v[c] || '').toLowerCase().includes(q))));
   const sort = (a, b) => passed(a.closes, n) - passed(b.closes, n) || byDue(a.closes, b.closes) || a.v.Company.localeCompare(b.v.Company);
-  const groups = [...S.STATUSES, 'Other'].map(s => [s, list.filter(j => j.status === s).sort(sort)]).filter(([s, l]) => s !== 'Other' || l.length);
+  const groups = [...S.STATUSES, 'Other'].map(s => [s, list.filter(j => j.status === s).sort(sort)]), empty = groups.filter(([s, l]) => s !== 'Other' && !l.length).map(([s]) => s);
   return page('Internships', h('div', { class: 'filters' }, h('input', { type: 'search', id: 'find', value: find, placeholder: 'Search', 'aria-label': 'Search internships', oninput: e => { find = e.target.value; render(); } }), h('div', { class: 'chips glass', role: 'group', 'aria-label': 'Type' }, ['All', 'BA', 'Backup'].map(t => h('button', { id: 'type-' + t, 'aria-pressed': String(type === t), onclick: () => { type = t; render(); } }, t)))),
-    h('div', { class: 'board' }, groups.map(([s, l]) => group(s, l.map(j => jobRow(j, n)), 'None'))));
+    h('div', { class: 'board' }, groups.filter(([, l]) => l.length).map(([s, l]) => group(s, l.map(j => jobRow(j, n))))), empty.length ? h('p', { class: 'none' }, `Empty: ${empty.join(', ')}`) : null);
 }
 
 const learn = makeLearn({ h, icon, segs, group, rows: () => S.view('Learn'), ask: (s, words) => chat.about(s, words),
@@ -345,7 +352,7 @@ const feed = async o => {
 const spectrum = makeSpectrum({ feed, h, icon, group, page, openSheet, closeSheet, toast, bismillah, redraw: () => render(), ask: (s, words) => chat.about(s, words), hasTask: id => S.view('Tasks').some(t => t.key === id), myFiles: F.list, exportAs: F.exportAs, linkFile: F.link, keepFor: F.keepFor, startDoc: async (name, kind, work) => { const f = await F.create(name, kind, work); closeSheet(true); location.hash = `#${kind}/${f.id}`; },
   addTasks: list => S.change(list.map(t => logged('add', 'Tasks', t.id, { id: t.id, 'project id': '', title: t.title, 'due date': t.due, priority: 'Normal', done: 'FALSE' }, `Added task from Spectrum: ${t.title}`))).then(() => toast(`Added ${list.length} task${list.length > 1 ? 's' : ''}`), () => toast('This device could not store the tasks.')),
   toDrive: async (file, kind, work) => { const r = await F.upload(file, kind, work); if (kind) { closeSheet(true); location.hash = `#${kind === 'document' ? 'doc' : 'sheet'}/${r.id}`; } } });
-const morePage = () => page('More', null, h('div', { class: 'starts' }, [['spectrum', 'Spectrum', 'cap'], ['files', 'Docs and Sheets', 'grid'], ['learn', 'Learn', 'learn']].map(([k, t, i], n) => h('a', { class: 'tile ' + (n ? 'glass' : 'next'), href: '#' + k, id: 'more-' + k }, icon(i), h('b', {}, t)))), h('section', {}, h('h2', {}, 'Colour'), colours()));
+const morePage = () => page('More', null, h('section', {}, h('div', { class: 'panel' }, [['spectrum', 'Spectrum', 'cap', 'Courses, deadlines and handing in'], ['files', 'Docs and Sheets', 'grid', 'Write and edit'], ['learn', 'Learn', 'learn', 'Short lessons']].map(([k, t, i, d]) => h('div', { class: 'row' }, h('span', { class: 'mark' }, icon(i)), h('a', { class: 'open', href: '#' + k, id: 'more-' + k }, h('span', { class: 'what' }, h('b', {}, t), h('small', {}, d)), icon('go')))))), h('section', {}, h('h2', {}, 'Colour'), colours()));
 
 let lastView = '';
 function render() {
@@ -353,7 +360,7 @@ function render() {
   missed = false;
   const [view, id, extra] = (location.hash.slice(1) || 'today').split('/'), at = document.activeElement?.id, sel = at === 'find' ? $('find').selectionStart : null;
   const tab = { project: 'projects', lesson: 'learn', course: 'spectrum', assign: 'spectrum', doc: 'files', sheet: 'files' }[view] || view;
-  $('nav').replaceChildren(h('b', { class: 'logo' }, 'Jarvis'), ...[['today', 'Today', 'today'], ['projects', 'Projects', 'projects'], ['internships', 'Jobs', 'work'], ['ask', 'Ask', 'chat'], ['spectrum', 'Spectrum', 'cap'], ['files', 'Files', 'grid'], ['learn', 'Learn', 'learn'], ['more', 'More', 'more']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, class: { spectrum: 'wide', files: 'wide', learn: 'wide', more: 'phone' }[k], 'aria-label': t, 'aria-current': (tab === k || (k === 'more' && ['spectrum', 'files', 'learn'].includes(tab))) && 'page' }, icon(i), h('span', {}, t))));
+  $('nav').replaceChildren(h('b', { class: 'logo' }, core(1), 'Jarvis'), ...[['today', 'Today', 'today'], ['projects', 'Projects', 'projects'], ['internships', 'Jobs', 'work'], ['ask', 'Ask', 'chat'], ['spectrum', 'Spectrum', 'cap'], ['files', 'Files', 'grid'], ['learn', 'Learn', 'learn'], ['more', 'More', 'more']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, class: { spectrum: 'wide', files: 'wide', learn: 'wide', more: 'phone' }[k], 'aria-label': t, 'aria-current': (tab === k || (k === 'more' && ['spectrum', 'files', 'learn'].includes(tab))) && 'page' }, icon(i), h('span', {}, t))));
   if (!$('nav-add')) $('nav').after(h('button', { id: 'nav-add', 'aria-label': 'Quick add', onclick: quick }, icon('add'), h('span', {}, 'Quick add')));
   const y = scrollY;
   if (view !== 'doc' && view !== 'sheet') files.close();
