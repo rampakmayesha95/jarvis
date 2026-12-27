@@ -7,6 +7,8 @@ A personal hub for projects, tasks and internship applications. It is a plain we
 - `lib/store.js`: the saved copy on the device
 - `lib/google.js`: Google sign-in and Sheets requests
 - `lib/sync.js`: sends changes, checks for new ones, and handles clashes
+- `lib/ai.js`: free AI models through OpenRouter
+- `lib/chat.js`: the Ask screen
 - `sw.js`: lets the app open offline
 
 The data lives in private Google Sheets. No personal data, file IDs or secret keys belong in this repo. The client ID in `config.js` is public by design.

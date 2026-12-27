@@ -1,5 +1,7 @@
 import * as g from './lib/google.js';
 import * as S from './lib/sync.js';
+import * as ai from './lib/ai.js';
+import { makeChat } from './lib/chat.js';
 import { now, readDate, passed, iso, nice, short, weekday, long, clock, quickAdd } from './lib/dates.js';
 
 const { state } = S;
@@ -18,7 +20,7 @@ function h(tag, props, ...kids) {
   e.append(...kids.flat(9).filter(x => x !== null && x !== undefined && x !== false && x !== ''));
   return e;
 }
-const ICONS = { today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', out: 'M8 16L17 7M9 7h8v8', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
+const ICONS = { up: 'M12 19V5M6 11l6-6 6 6', down: 'M7 10l5 5 5-5', stop: 'M7 7h10v10H7z', chat: 'M4 5h16v11H10l-5 4v-4H4z', today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', out: 'M8 16L17 7M9 7h8v8', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
 function icon(name) {
   const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p); return s;
@@ -93,6 +95,9 @@ function editTask(t, preset = {}) {
     const id = 't-' + crypto.randomUUID(); return S.change([logged('add', 'Tasks', id, { id, ...set, done: 'FALSE' }, `Added task: ${set.title}`)]);
   }, t ? 'Save task' : 'Add task', t && h('button', { type: 'button', class: 'btn quiet', onclick: () => { closeSheet(true); remove('Tasks', t, t.v.title); } }, 'Delete task')), dirty([title, proj, due.date, due.time, pr]));
 }
+// A short pause before something big.
+const bismillah = (when, next) => openSheet(`Say Bismillah ${when}`, [h('p', { class: 'ar', lang: 'ar', dir: 'rtl' }, '\u0628\u0650\u0633\u0652\u0645\u0650 \u0627\u0644\u0644\u0651\u064e\u0647\u0650'), h('p', { class: 'lead mid' }, 'In the name of Allah'), next]);
+const goOn = (words, act) => h('button', { class: 'btn main', id: 'bismillah', onclick: act }, words);
 function editProject(p) {
   const v = p?.v || { name: '', status: 'Active', progress: '', 'next step': '', 'Drive link': '', 'chat link': '' };
   const name = input(v.name, { maxlength: 200, required: true }), st = select(PROJECT_STATUS, v.status), pg = input(v.progress.replace('%', ''), { type: 'number', min: 0, max: 100, inputmode: 'numeric' }), nx = input(v['next step'], { maxlength: 500 }), dl = input(v['Drive link'], { type: 'url', placeholder: 'https://' }), cl = input(v['chat link'], { type: 'url', placeholder: 'https://' });
@@ -110,7 +115,7 @@ function editJob(j) {
   const wasDate = da.value;
   st.addEventListener('change', () => { if (st.value === 'Applied' && !da.value) da.value = iso(now().day); });
   const facts = [['Closes', j.v.Closes + (passed(j.closes, n) ? ' (closed)' : '')], ['Type', j.v.Type], ['Office', j.v['Office area']], ['From home', j.v['From home (Pantai)'] ?? j.v['From home']], ['How to apply', j.v['How to apply']], ['Cover letter ready', j.v['Cover letter ready']]];
-  openSheet(j.v.Company, [h('p', { class: 'lead' }, j.v.Role), jobLink(j), h('dl', {}, facts.filter(f => f[1]).map(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])),
+  openSheet(j.v.Company, [h('p', { class: 'lead' }, j.v.Role), jobLink(j), h('button', { class: 'btn', onclick: () => { closeSheet(); if (!sheet.open) chat.about(shareJob(j), 'Help me prepare for this role: what they probably want, what to show, and 5 questions to practise.'); } }, 'Ask AI about this'), h('dl', {}, facts.filter(f => f[1]).map(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])),
     j.locked ? h('p', { class: 'error' }, 'This row has no link, or the same link as another row, so Jarvis cannot safely change it. Edit it in the Sheet.') :
     form([field('Status', st), field('Date applied', da, applied.kind === 'unknown' ? `The Sheet says "${applied.raw}".` : ''), field('Notes', no)], () => {
       const set = { Status: st.value, Notes: no.value };
@@ -145,10 +150,26 @@ function account() {
     h('button', { class: 'btn main', onclick: () => { closeSheet(true); refresh(); } }, 'Refresh'), h('button', { class: 'btn quiet', onclick: () => g.signIn(true) }, 'Pick Sheets again'),
     h('button', { class: 'btn quiet', onclick: async () => {
       const n = state.ops.length;
-      if (!confirm(n ? `${n} change${n > 1 ? 's are' : ' is'} not saved to your Sheet. Sign out and lose ${n > 1 ? 'them' : 'it'}?` : 'Sign out and clear the copy on this device? Your Sheets are not affected.')) return;
-      closeSheet(true); await S.clear(); Object.keys(localStorage).filter(k => k.startsWith('jarvis-')).forEach(k => localStorage.removeItem(k)); render(); toast('Signed out. The copy on this device is gone.');
+      if (!confirm(n ? `${n} change${n > 1 ? 's are' : ' is'} not saved to your Sheet. Sign out and lose ${n > 1 ? 'them' : 'it'}?` : `Sign out and clear the copy on this device?${chat.count ? ' Your AI chats on this device will be deleted too.' : ''} Your Sheets are not affected.`)) return;
+      closeSheet(true); chat.reset(); await S.clear(); Object.keys(localStorage).filter(k => k.startsWith('jarvis-')).forEach(k => localStorage.removeItem(k)); chat.reset(); render(); toast('Signed out. The copy on this device is gone.');
     } }, 'Sign out')]);
 }
+
+/* ---------- AI ---------- */
+const due = t => (t.v['due date'] ? `, due ${t.v['due date']}` : '');
+const shareProject = p => { const open = tasks().filter(t => t.v['project id'] === p.key && !t.done); return { id: p.key, kind: 'Project', label: p.v.name, text: [`Project: ${p.v.name}`, p.v.status && `Status: ${p.v.status}`, p.v.progress && `Progress: ${p.v.progress}%`, p.v['next step'] && `Next step: ${p.v['next step']}`, open.length && 'Open tasks:', ...open.map(t => `- ${t.v.title}${due(t)}`)].filter(Boolean).join('\n') }; };
+const shareJob = j => ({ id: '', kind: 'Internship', label: j.v.Company, text: [`Company: ${j.v.Company}`, `Role: ${j.v.Role}`, `Type: ${j.v.Type}`, `Closes: ${j.v.Closes || 'Not stated'}`, `My status: ${j.v.Status}`].join('\n') });
+const shareWeek = () => { const n = now(), l = [...tasks().filter(t => !t.done && t.due.kind === 'date' && t.due.day <= n.day + 7).map(t => ({ d: t.due, s: `- ${t.v.title} (${t.project})${due(t)}${t.v.priority === 'High' ? ', high priority' : ''}` })), ...jobs().filter(j => j.status === 'Not applied' && j.closes.kind === 'date' && !passed(j.closes, n) && j.closes.day <= n.day + 7).map(j => ({ d: j.closes, s: `- Apply to ${j.v.Company}, closes ${j.v.Closes}` }))].sort((a, b) => byDue(a.d, b.d)); return { id: '', kind: 'Due in the next 7 days', label: 'My week', text: `Today is ${long(n.day)} ${iso(n.day).slice(0, 4)}.\n${l.map(x => x.s).join('\n') || 'Nothing is due.'}` }; };
+const shares = kind => [...(kind === 'week' || kind === 'all' ? [shareWeek()] : []), ...(kind === 'project' || kind === 'all' ? projects().map(shareProject) : []), ...(kind === 'job' || kind === 'all' ? jobs().filter(j => !passed(j.closes, now())).sort((a, b) => byDue(a.closes, b.closes)).map(shareJob) : [])];
+function makeTasks(items, about) {
+  if (!state.files.hub && !state.loaded) return toast('Sign in and pick your project Sheet first.');
+  const list = items.map(x => ({ ...quickAdd(x, []), on: true })).filter(x => x.title), proj = select(projectList(), projects().some(p => p.key === about) ? about : '');
+  const go = h('button', { class: 'btn main', type: 'submit' }), name = () => { const c = list.filter(x => x.on).length; go.textContent = `Add ${c} task${c === 1 ? '' : 's'}`; go.disabled = !c; }; name();
+  openSheet('Make tasks', h('form', { onsubmit: async e => { e.preventDefault(); go.disabled = true; const add = list.filter(x => x.on).map(x => { const id = 't-' + crypto.randomUUID(); return logged('add', 'Tasks', id, { id, 'project id': proj.value, title: x.title, 'due date': x.due, priority: x.priority, done: 'FALSE' }, `Added task: ${x.title}`); });
+    try { await S.change(add); closeSheet(true); toast(`Added ${add.length} task${add.length === 1 ? '' : 's'}`); } catch { go.disabled = false; toast('This device could not store the tasks.'); } } },
+    field('Project', proj), h('div', { class: 'panel pad' }, list.map(x => { const b = h('button', { type: 'button', class: 'row pick', role: 'checkbox', 'aria-checked': 'true', onclick: () => { x.on = !x.on; b.setAttribute('aria-checked', String(x.on)); name(); } }, h('span', { class: 'what' }, h('b', {}, x.title), x.due && h('small', {}, `Due ${x.due}`)), icon('today')); return b; })), go));
+}
+const chat = makeChat({ h, icon, openSheet, closeSheet, toast, shares, makeTasks, decide: act => bismillah('before you decide', goOn('Bismillah, continue', act)) });
 
 /* ---------- screens ---------- */
 function statusText() {
@@ -176,7 +197,12 @@ const check = t => h('button', { class: 't-check', role: 'checkbox', 'aria-check
 const taskRow = (t, n, sub = t.project) => h('div', { class: 'row' }, check(t), h('button', { class: 'open' + (t.done ? ' done' : ''), id: 'o-' + t.key, onclick: () => editTask(t) }, h('span', { class: 'what' }, h('b', {}, t.v.title), h('small', {}, [sub, t.v.priority === 'High' && 'High priority', t.waiting && 'Waiting to save'].filter(Boolean).join(', '))), h('time', {}, when(t.due, n))));
 const jobRow = (j, n, today) => h('div', { class: 'row' }, h('span', { class: 'mark' }, icon('work')), h('button', { class: 'open', id: 'j-' + j.key, onclick: () => editJob(j) }, h('span', { class: 'what' }, h('b', {}, j.v.Company), h('small', {}, [today ? 'Closes, not applied' : j.v.Role, j.v.Type, j.waiting && 'Waiting to save'].filter(Boolean).join(', '))), h('time', { class: passed(j.closes, n) ? 'gone' : '' }, j.closes.kind === 'none' ? (today ? '' : 'No date') : passed(j.closes, n) ? 'Closed' : when(j.closes, n))));
 
-const jobLink = j => { const a = linkOut(j.v.Link, 'Open job page', 'btn main'); a?.append(icon('out')); return a; };
+const openJob = j => { const a = linkOut(j.v.Link, 'Bismillah, open job page', 'btn main'); a.append(icon('out')); a.addEventListener('click', () => closeSheet(true)); return a; };
+const jobLink = j => {
+  if (!safeLink(j.v.Link)) return null;
+  if (j.status === 'Not applied') return h('button', { class: 'btn main', onclick: () => { closeSheet(); if (!sheet.open) bismillah('before you apply', openJob(j)); } }, 'Open job page', icon('out'));
+  const a = linkOut(j.v.Link, 'Open job page', 'btn main'); a.append(icon('out')); return a;
+};
 const skipped = n => { const s = local.get('skip'); return s?.day === n.day ? s.keys : []; };
 let dealt = false, dragging = false, missed = false;
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -219,6 +245,7 @@ function today() {
   const rest = list.filter(x => x.key !== f?.key), next = rest.length ? first(rest, n) || rest[0] : null, all = jobs(), sent = all.filter(j => !['Not applied', 'Other'].includes(j.status)).length;
   const hero = f ? [h('div', { class: 'tag' }, h('span', {}, `${f.job ? 'Closes' : late(f) ? 'Was due' : 'Due'} ${dayWord(f.d.day, n)}${time}`), icon(f.job ? 'work' : 'today')),
     h('h1', {}, f.job ? `Apply to ${f.v.Company}` : f.v.title), h('p', {}, f.job ? (/^yes/i.test(f.v['Cover letter ready']) ? 'Your cover letter is ready' : f.v.Role) : f.project),
+    (f.job || f.v.priority === 'High') && h('p', { class: 'bis' }, 'Say Bismillah before you start'),
     h('div', { class: 'acts' }, f.job ? jobLink(f) || h('button', { class: 'btn main', onclick: () => editJob(f) }, 'See details') : h('button', { class: 'btn main', onclick: () => tick(f) }, 'Mark as done'), h('button', { class: 'btn later', onclick: e => throwCard(e.target.closest('.hero'), f, -1) }, 'Later'))]
     : [h('h1', {}, state.loaded ? (list.length ? 'That is all for now' : 'Nothing due this week') : 'Welcome to Jarvis'), h('p', {}, state.loaded ? (list.length ? 'You put the rest off until tomorrow. It is still in your list.' : 'Enjoy it, or add something new.') : 'Sign in, then pick your two Sheets once.')];
   const card = h('section', { class: 'hero' + (dealt ? ' deal' : '') }, hero); dealt = false; if (f) swipe(card, f);
@@ -235,7 +262,7 @@ const bar = v => { const m = /^\s*(\d+(?:\.\d+)?)\s*%?\s*$/.exec(v); return m &&
 const group = (title, rows, empty, cls = '') => h('section', { class: cls }, h('h2', {}, title, h('span', {}, rows.length)), h('div', { class: 'panel' }, rows.length ? rows : h('p', { class: 'none' }, empty)));
 function projectsPage() {
   const all = tasks(), list = projects(), loose = all.filter(t => !t.v['project id'] && !t.done), n = now();
-  return page('Projects', h('button', { class: 'btn main', id: 'newp', onclick: () => editProject() }, 'New project'),
+  return page('Projects', h('button', { class: 'btn main', id: 'newp', onclick: () => bismillah('before you start', goOn('Bismillah, start', () => editProject())) }, 'New project'),
     h('div', { class: 'cards' }, list.map(p => { const mine = all.filter(t => t.v['project id'] === p.key && !t.done); return h('a', { class: 'card', href: '#project/' + encodeURIComponent(p.key), id: 'p-' + p.key }, h('b', {}, p.v.name), h('small', {}, [p.v.status, `${mine.length} open task${mine.length === 1 ? '' : 's'}`, p.waiting && 'Waiting to save'].filter(Boolean).join(', ')), bar(p.v.progress), p.v['next step'] && h('p', {}, 'Next: ' + p.v['next step'])); })),
     !list.length && state.loaded && h('p', { class: 'none' }, 'No projects yet. Add your first one.'),
     loose.length ? group('Tasks with no project', loose.sort((a, b) => byDue(a.due, b.due)).map(t => taskRow(t, n, ''))) : null);
@@ -243,7 +270,7 @@ function projectsPage() {
 function projectPage(id) {
   const p = projects().find(x => x.key === id); if (!p) return page('Project not found', h('a', { class: 'btn', href: '#projects' }, 'All projects'));
   const mine = tasks().filter(t => t.v['project id'] === id).sort((a, b) => byDue(a.due, b.due)), open = mine.filter(t => !t.done), done = mine.filter(t => t.done), n = now();
-  return page(p.v.name, h('div', { class: 'acts' }, h('button', { class: 'btn main', id: 'newt', onclick: () => editTask(null, { 'project id': id }) }, 'Add task'), h('button', { class: 'btn', id: 'editp', onclick: () => editProject(p) }, 'Edit project'), linkOut(p.v['Drive link'], 'Open Drive'), linkOut(p.v['chat link'], 'Open chat')),
+  return page(p.v.name, h('div', { class: 'acts' }, h('button', { class: 'btn main', id: 'newt', onclick: () => editTask(null, { 'project id': id }) }, 'Add task'), h('button', { class: 'btn', id: 'editp', onclick: () => editProject(p) }, 'Edit project'), h('button', { class: 'btn', id: 'askp', onclick: () => chat.about(shareProject(p), 'What should I do next on this project, and why?') }, 'Ask AI'), linkOut(p.v['Drive link'], 'Open Drive'), linkOut(p.v['chat link'], 'Open chat')),
     h('p', { class: 'lead' }, [p.v.status, p.v['next step'] && 'Next: ' + p.v['next step']].filter(Boolean).join('. ')), bar(p.v.progress),
     group('To do', open.map(t => taskRow(t, n, '')), 'No open tasks'),
     done.length ? group('Done', done.map(t => taskRow(t, n, ''))) : null);
@@ -263,21 +290,22 @@ function render() {
   missed = false;
   const [view, id] = (location.hash.slice(1) || 'today').split('/'), at = document.activeElement?.id, sel = at === 'find' ? $('find').selectionStart : null;
   const tab = view === 'project' ? 'projects' : view;
-  $('nav').replaceChildren(h('b', { class: 'logo' }, 'Jarvis'), ...[['today', 'Today', 'today'], ['projects', 'Projects', 'projects'], ['internships', 'Internships', 'work']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, 'aria-label': t, 'aria-current': tab === k && 'page' }, icon(i), h('span', {}, t))));
+  $('nav').replaceChildren(h('b', { class: 'logo' }, 'Jarvis'), ...[['today', 'Today', 'today'], ['projects', 'Projects', 'projects'], ['internships', 'Jobs', 'work'], ['ask', 'Ask', 'chat']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, 'aria-label': t, 'aria-current': tab === k && 'page' }, icon(i), h('span', {}, t))));
   if (!$('nav-add')) $('nav').after(h('button', { id: 'nav-add', 'aria-label': 'Quick add', onclick: quick }, icon('add'), h('span', {}, 'Quick add')));
   const y = scrollY;
-  $('main').replaceChildren(view === 'projects' ? projectsPage() : view === 'project' ? projectPage(decodeURIComponent(id || '')) : view === 'internships' ? jobsPage() : today());
+  if (view === 'ask') { if ($('main').firstChild !== chat.el) { $('main').replaceChildren(chat.el); chat.show(); } } else $('main').replaceChildren(view === 'projects' ? projectsPage() : view === 'project' ? projectPage(decodeURIComponent(id || '')) : view === 'internships' ? jobsPage() : today());
   document.body.dataset.view = view;
   if (at && !sheet.open) { const e = $(at); e?.focus({ preventScroll: true }); if (sel !== null) e?.setSelectionRange(sel, sel); }
   scrollTo(0, location.hash === lastView ? y : 0); lastView = location.hash;
 }
 
-const back = g.returned();
+const aiBack = ai.returned(), back = g.returned();
 await S.load().catch(() => { state.problem = 'This device could not open its saved copy.'; });
 S.onChange(render);
 addEventListener('hashchange', () => (document.startViewTransition && !calm() ? document.startViewTransition(render) : render()));
 if (!g.token()) state.status = navigator.onLine ? 'signin' : 'offline';
-render(); if (back) toast(back);
+await chat.load(); render(); if (back) toast(back);
+aiBack?.then(m => { chat.show(); toast(m); });
 S.start();
 navigator.storage?.persist?.();
 setInterval(() => { if (!document.hidden && !sheet.open && !g.token() && state.status === 'idle') { state.status = 'signin'; render(); } }, 5000);
