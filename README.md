@@ -13,4 +13,4 @@ The data lives in private Google Sheets. No personal data, file IDs or secret ke
 
 Tests: `node --test tests/dates.test.mjs` and `node tests/app.test.cjs` (needs Playwright). All test data is made up.
 
-The Archivo font is under the SIL Open Font License (`fonts/OFL.txt`). Some movements are adapted from Transitions.dev.
+The Onest font is under the SIL Open Font License (`fonts/OFL.txt`). Some movements are adapted from Transitions.dev.

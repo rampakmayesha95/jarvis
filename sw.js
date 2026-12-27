@@ -1,7 +1,7 @@
 // Keeps a copy of the app's own files so it opens fast and offline. It never stores Google data.
 // Change the number below with every release, so devices fetch the new files.
-const CACHE = 'jarvis-shell-2';
-const FILES = ['./', 'app.js', 'config.js', 'style.css', 'manifest.webmanifest', 'lib/dates.js', 'lib/google.js', 'lib/store.js', 'lib/sync.js', 'fonts/archivo.woff2', 'icons/icon-180.png', 'icons/icon-192.png'];
+const CACHE = 'jarvis-shell-3';
+const FILES = ['./', 'app.js', 'config.js', 'style.css', 'manifest.webmanifest', 'lib/dates.js', 'lib/google.js', 'lib/store.js', 'lib/sync.js', 'fonts/onest.woff2', 'icons/icon-180.png', 'icons/icon-192.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('jarvis-shell-') && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {

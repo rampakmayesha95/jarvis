@@ -18,7 +18,7 @@ function h(tag, props, ...kids) {
   e.append(...kids.flat(9).filter(x => x !== null && x !== undefined && x !== false && x !== ''));
   return e;
 }
-const ICONS = { today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
+const ICONS = { today: 'M5 12l4 4 10-10', projects: 'M4 6h16M4 12h16M4 18h10', work: 'M5 8h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2zM9 8V5h6v3', add: 'M12 5v14M5 12h14', close: 'M6 6l12 12M18 6L6 18', out: 'M8 16L17 7M9 7h8v8', sync: 'M20 11a8 8 0 1 0-2 6M20 5v6h-6' };
 function icon(name) {
   const ns = 'http://www.w3.org/2000/svg', s = document.createElementNS(ns, 'svg'), p = document.createElementNS(ns, 'path');
   s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ICONS[name]); s.append(p); return s;
@@ -57,7 +57,7 @@ function toast(text, undo, label = 'Undo') {
 const sheet = $('sheet'); let guard = null;
 function openSheet(title, body, changed = null) {
   guard = changed;
-  sheet.replaceChildren(h('div', { class: 'sheet-in' }, h('header', {}, h('h2', { id: 'sheet-title' }, title), h('button', { class: 'plain', onclick: closeSheet }, 'Close')), body));
+  sheet.replaceChildren(h('div', { class: 'sheet-in' }, h('header', {}, h('h2', { id: 'sheet-title' }, title), h('button', { class: 'close', 'aria-label': 'Close', onclick: closeSheet }, icon('close'))), body));
   sheet.setAttribute('aria-labelledby', 'sheet-title');
   if (!sheet.open) sheet.showModal();
 }
@@ -110,7 +110,7 @@ function editJob(j) {
   const wasDate = da.value;
   st.addEventListener('change', () => { if (st.value === 'Applied' && !da.value) da.value = iso(now().day); });
   const facts = [['Closes', j.v.Closes + (passed(j.closes, n) ? ' (closed)' : '')], ['Type', j.v.Type], ['Office', j.v['Office area']], ['From home', j.v['From home (Pantai)'] ?? j.v['From home']], ['How to apply', j.v['How to apply']], ['Cover letter ready', j.v['Cover letter ready']]];
-  openSheet(j.v.Company, [h('p', { class: 'lead' }, j.v.Role), linkOut(j.v.Link, 'Open job page', 'btn main'), h('dl', {}, facts.filter(f => f[1]).map(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])),
+  openSheet(j.v.Company, [h('p', { class: 'lead' }, j.v.Role), jobLink(j), h('dl', {}, facts.filter(f => f[1]).map(([a, b]) => [h('dt', {}, a), h('dd', {}, b)])),
     j.locked ? h('p', { class: 'error' }, 'This row has no link, or the same link as another row, so Jarvis cannot safely change it. Edit it in the Sheet.') :
     form([field('Status', st), field('Date applied', da, applied.kind === 'unknown' ? `The Sheet says "${applied.raw}".` : ''), field('Notes', no)], () => {
       const set = { Status: st.value, Notes: no.value };
@@ -162,7 +162,7 @@ function statusText() {
   return [state.loaded && state.last ? 'Saved' : 'Checking', 'Up to date with your Sheets.'];
 }
 const refresh = () => (g.token() ? S.sync() : navigator.onLine ? g.signIn() : toast('You are offline.'));
-const syncBar = () => h('div', { class: 'sync' }, h('button', { class: 'plain', id: 'status', onclick: account }, statusText()[0]), h('button', { class: 'plain round', id: 'refresh', 'aria-label': 'Refresh', onclick: refresh }, icon('sync')));
+const syncBar = () => h('div', { class: 'sync glass' }, h('button', { class: 'plain', id: 'status', onclick: account }, statusText()[0]), h('button', { class: 'plain round', id: 'refresh', 'aria-label': 'Refresh', onclick: refresh }, icon('sync')));
 function notices() {
   const out = [], n = state.ops.filter(o => !o.state).length;
   for (const op of state.ops.filter(o => o.state)) out.push(h('div', { class: 'notice' }, h('p', {}, op.text), h('button', { class: 'btn', onclick: () => conflict(op) }, 'Decide')));
@@ -176,8 +176,35 @@ const check = t => h('button', { class: 't-check', role: 'checkbox', 'aria-check
 const taskRow = (t, n, sub = t.project) => h('div', { class: 'row' }, check(t), h('button', { class: 'open' + (t.done ? ' done' : ''), id: 'o-' + t.key, onclick: () => editTask(t) }, h('span', { class: 'what' }, h('b', {}, t.v.title), h('small', {}, [sub, t.v.priority === 'High' && 'High priority', t.waiting && 'Waiting to save'].filter(Boolean).join(', '))), h('time', {}, when(t.due, n))));
 const jobRow = (j, n, today) => h('div', { class: 'row' }, h('span', { class: 'mark' }, icon('work')), h('button', { class: 'open', id: 'j-' + j.key, onclick: () => editJob(j) }, h('span', { class: 'what' }, h('b', {}, j.v.Company), h('small', {}, [today ? 'Closes, not applied' : j.v.Role, j.v.Type, j.waiting && 'Waiting to save'].filter(Boolean).join(', '))), h('time', { class: passed(j.closes, n) ? 'gone' : '' }, j.closes.kind === 'none' ? (today ? '' : 'No date') : passed(j.closes, n) ? 'Closed' : when(j.closes, n))));
 
+const jobLink = j => { const a = linkOut(j.v.Link, 'Open job page', 'btn main'); a?.append(icon('out')); return a; };
+const skipped = n => { const s = local.get('skip'); return s?.day === n.day ? s.keys : []; };
+let dealt = false, dragging = false, missed = false;
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// "Later": the top card flies off and the next one comes up.
+function throwCard(card, item, side) {
+  const done = () => { const n = now(); dragging = false; dealt = true; local.set('skip', { day: n.day, keys: [...skipped(n), item.key] }); render(); };
+  if (calm()) return done();
+  dragging = true; card.classList.add('out'); card.style.translate = `${side * 120}vw 20px`; card.style.rotate = `${side * 14}deg`; setTimeout(done, 260);
+}
+function swipe(card, item) {
+  let x0 = null, y0 = 0, dx = 0, moved = false;
+  card.addEventListener('pointerdown', e => { if (!dragging && e.isPrimary) { x0 = e.clientX; y0 = e.clientY; dx = 0; moved = false; } });
+  card.addEventListener('pointermove', e => {
+    if (x0 === null) return; dx = e.clientX - x0;
+    if (!moved) { if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(e.clientY - y0)) return; moved = dragging = true; card.classList.remove('back', 'deal'); try { card.setPointerCapture(e.pointerId); } catch { /* the finger already left */ } }
+    card.style.translate = `${dx}px 0`; card.style.rotate = `${dx / 26}deg`;
+  });
+  const end = e => {
+    if (x0 === null) return; x0 = null; if (!moved) return;
+    if (e.type === 'pointerup' && Math.abs(dx) > 100) return throwCard(card, item, Math.sign(dx));
+    dragging = false; card.classList.add('back'); card.style.translate = card.style.rotate = ''; if (missed) render();
+  };
+  card.addEventListener('pointerup', end); card.addEventListener('pointercancel', end);
+  card.addEventListener('click', e => { if (moved) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
+  card.addEventListener('dragstart', e => e.preventDefault());
+}
 function first(list, n) {
-  const skip = local.get('skip'), hidden = skip?.day === n.day ? skip.keys : [];
+  const hidden = skipped(n);
   const c = list.filter(x => !hidden.includes(x.key)), high = x => (x.v.priority === 'High' ? 0 : 1);
   const at = x => x.day * 1440 + (x.min ?? 1439), soon = c.filter(x => x.job && at(x.d) - (n.day * 1440 + n.min) <= 48 * 60);
   if (soon.length) return soon[0]; // a closed application cannot be done late, so these come first
@@ -189,44 +216,55 @@ function today() {
   const late = x => !x.job && passed(x.d, n), f = first(list, n);
   const groups = [['Late', list.filter(late), 'late'], ['Today', list.filter(x => !late(x) && x.d.day === n.day)], ['Next 7 days', list.filter(x => x.d.day > n.day)]];
   const time = f && (f.d.min !== null ? ` at ${clock(f.d.min)}` : '');
-  const hero = f ? [h('h1', {}, f.job ? `Apply to ${f.v.Company}` : f.v.title),
-    h('p', {}, f.job ? `Closes ${dayWord(f.d.day, n)}${time}.${/^yes/i.test(f.v['Cover letter ready']) ? ' Your cover letter is ready.' : ''}` : `${late(f) ? 'Was due' : 'Due'} ${dayWord(f.d.day, n)}${time}. ${f.project}.`),
-    h('div', { class: 'acts' }, f.job ? linkOut(f.v.Link, 'Open job page', 'btn main') || h('button', { class: 'btn main', onclick: () => editJob(f) }, 'See details') : h('button', { class: 'btn main', onclick: () => tick(f) }, 'Mark as done'), h('button', { class: 'btn plain', onclick: () => { const s = local.get('skip'); local.set('skip', { day: n.day, keys: [...(s?.day === n.day ? s.keys : []), f.key] }); render(); } }, 'Not now'))]
-    : [h('h1', {}, state.loaded ? 'Nothing due this week' : 'Welcome to Jarvis'), h('p', {}, state.loaded ? 'Enjoy it, or add something new.' : 'Sign in, then pick your two Sheets once.')];
-  return h('div', { class: 'today' }, h('section', { class: 'hero' }, h('div', { class: 'top' }, h('span', {}, long(n.day)), syncBar()), hero),
-    h('div', { class: 'lists' }, notices(), state.loaded && groups.map(([t, l, c]) => (c && !l.length ? null : h('section', { class: c || '' }, h('h2', {}, t, h('span', {}, l.length)), l.length ? l.map(x => (x.job ? jobRow(x, n, true) : taskRow(x, n))) : h('p', { class: 'none' }, 'Nothing here'))))));
+  const rest = list.filter(x => x.key !== f?.key), next = rest.length ? first(rest, n) || rest[0] : null, all = jobs(), sent = all.filter(j => !['Not applied', 'Other'].includes(j.status)).length;
+  const hero = f ? [h('div', { class: 'tag' }, h('span', {}, `${f.job ? 'Closes' : late(f) ? 'Was due' : 'Due'} ${dayWord(f.d.day, n)}${time}`), icon(f.job ? 'work' : 'today')),
+    h('h1', {}, f.job ? `Apply to ${f.v.Company}` : f.v.title), h('p', {}, f.job ? (/^yes/i.test(f.v['Cover letter ready']) ? 'Your cover letter is ready' : f.v.Role) : f.project),
+    h('div', { class: 'acts' }, f.job ? jobLink(f) || h('button', { class: 'btn main', onclick: () => editJob(f) }, 'See details') : h('button', { class: 'btn main', onclick: () => tick(f) }, 'Mark as done'), h('button', { class: 'btn later', onclick: e => throwCard(e.target.closest('.hero'), f, -1) }, 'Later'))]
+    : [h('h1', {}, state.loaded ? (list.length ? 'That is all for now' : 'Nothing due this week') : 'Welcome to Jarvis'), h('p', {}, state.loaded ? (list.length ? 'You put the rest off until tomorrow. It is still in your list.' : 'Enjoy it, or add something new.') : 'Sign in, then pick your two Sheets once.')];
+  const card = h('section', { class: 'hero' + (dealt ? ' deal' : '') }, hero); dealt = false; if (f) swipe(card, f);
+  const left = f ? list.filter(x => !skipped(n).includes(x.key)).length : 0;
+  return h('div', { class: 'today' }, h('div', { class: 'top' }, h('div', { class: 'date' }, `${weekday(n.day)}, ${short(n.day)}`, state.loaded && h('small', {}, list.length ? `${list.length} to clear this week` : 'All clear')), syncBar()),
+    h('div', { class: 'focus' }, notices(), h('div', { class: 'deck' + (left > 2 ? ' more' : left > 1 ? ' two' : '') }, card),
+      state.loaded && h('div', { class: 'tiles' }, h('a', { class: 'tile glass', href: '#internships' }, h('span', { class: 'n' }, sent, h('small', {}, `of ${all.length}`)), h('div', {}, h('b', {}, 'Internships applied'), h('div', { class: 'prog' }, segs(all.length ? sent / all.length : 0, 12, `${sent} of ${all.length} applied`)))),
+        next ? h('button', { class: 'tile next', onclick: () => (next.job ? editJob(next) : editTask(next)) }, h('b', {}, next.job ? next.v.Company : next.v.title), h('span', {}, next.job ? 'Closes' : next.project, h('br'), when(next.d, n))) : h('button', { class: 'tile next', onclick: quick }, h('b', {}, 'Add something new'), h('span', {}, 'Quick add')))),
+    h('div', { class: 'lists' }, state.loaded && groups.map(([t, l, c]) => (c && !l.length ? null : group(t, l.map(x => (x.job ? jobRow(x, n, true) : taskRow(x, n))), 'Nothing here', c)))));
 }
 const page = (title, act, ...body) => h('div', { class: 'page' }, h('div', { class: 'top' }, h('h1', {}, title), syncBar()), notices(), act, ...body);
-const bar = v => { const m = /^\s*(\d+(?:\.\d+)?)\s*%?\s*$/.exec(v); if (!m) return null; const p = h('progress', { max: 100, value: Math.min(100, +m[1]), 'aria-label': 'Progress' }); return h('div', { class: 'prog' }, p, h('span', {}, `${m[1]}%`)); };
+const segs = (part, count, label) => h('div', { class: 'seg', role: 'img', 'aria-label': label }, Array.from({ length: count }, (_, i) => h('i', { class: i < Math.round(part * count) || (part > 0 && !i) ? 'on' : '' })));
+const bar = v => { const m = /^\s*(\d+(?:\.\d+)?)\s*%?\s*$/.exec(v); return m && h('div', { class: 'prog' }, segs(Math.min(100, +m[1]) / 100, 16, 'Progress'), h('span', {}, `${m[1]}%`)); };
+const group = (title, rows, empty, cls = '') => h('section', { class: cls }, h('h2', {}, title, h('span', {}, rows.length)), h('div', { class: 'panel' }, rows.length ? rows : h('p', { class: 'none' }, empty)));
 function projectsPage() {
   const all = tasks(), list = projects(), loose = all.filter(t => !t.v['project id'] && !t.done), n = now();
   return page('Projects', h('button', { class: 'btn main', id: 'newp', onclick: () => editProject() }, 'New project'),
     h('div', { class: 'cards' }, list.map(p => { const mine = all.filter(t => t.v['project id'] === p.key && !t.done); return h('a', { class: 'card', href: '#project/' + encodeURIComponent(p.key), id: 'p-' + p.key }, h('b', {}, p.v.name), h('small', {}, [p.v.status, `${mine.length} open task${mine.length === 1 ? '' : 's'}`, p.waiting && 'Waiting to save'].filter(Boolean).join(', ')), bar(p.v.progress), p.v['next step'] && h('p', {}, 'Next: ' + p.v['next step'])); })),
     !list.length && state.loaded && h('p', { class: 'none' }, 'No projects yet. Add your first one.'),
-    loose.length ? h('section', {}, h('h2', {}, 'Tasks with no project', h('span', {}, loose.length)), loose.sort((a, b) => byDue(a.due, b.due)).map(t => taskRow(t, n, ''))) : null);
+    loose.length ? group('Tasks with no project', loose.sort((a, b) => byDue(a.due, b.due)).map(t => taskRow(t, n, ''))) : null);
 }
 function projectPage(id) {
   const p = projects().find(x => x.key === id); if (!p) return page('Project not found', h('a', { class: 'btn', href: '#projects' }, 'All projects'));
   const mine = tasks().filter(t => t.v['project id'] === id).sort((a, b) => byDue(a.due, b.due)), open = mine.filter(t => !t.done), done = mine.filter(t => t.done), n = now();
   return page(p.v.name, h('div', { class: 'acts' }, h('button', { class: 'btn main', id: 'newt', onclick: () => editTask(null, { 'project id': id }) }, 'Add task'), h('button', { class: 'btn', id: 'editp', onclick: () => editProject(p) }, 'Edit project'), linkOut(p.v['Drive link'], 'Open Drive'), linkOut(p.v['chat link'], 'Open chat')),
     h('p', { class: 'lead' }, [p.v.status, p.v['next step'] && 'Next: ' + p.v['next step']].filter(Boolean).join('. ')), bar(p.v.progress),
-    h('section', {}, h('h2', {}, 'To do', h('span', {}, open.length)), open.length ? open.map(t => taskRow(t, n, '')) : h('p', { class: 'none' }, 'No open tasks')),
-    done.length ? h('section', {}, h('h2', {}, 'Done', h('span', {}, done.length)), done.map(t => taskRow(t, n, ''))) : null);
+    group('To do', open.map(t => taskRow(t, n, '')), 'No open tasks'),
+    done.length ? group('Done', done.map(t => taskRow(t, n, ''))) : null);
 }
 let find = '', type = 'All';
 function jobsPage() {
   const n = now(), q = find.trim().toLowerCase(), list = jobs().filter(j => (type === 'All' || j.v.Type.trim().toLowerCase() === type.toLowerCase()) && (!q || ['Company', 'Role', 'Office area', 'Notes', 'Type'].some(c => (j.v[c] || '').toLowerCase().includes(q))));
   const sort = (a, b) => passed(a.closes, n) - passed(b.closes, n) || byDue(a.closes, b.closes) || a.v.Company.localeCompare(b.v.Company);
   const groups = [...S.STATUSES, 'Other'].map(s => [s, list.filter(j => j.status === s).sort(sort)]).filter(([s, l]) => s !== 'Other' || l.length);
-  return page('Internships', h('div', { class: 'filters' }, h('input', { type: 'search', id: 'find', value: find, placeholder: 'Search', 'aria-label': 'Search internships', oninput: e => { find = e.target.value; render(); } }), h('div', { class: 'chips', role: 'group', 'aria-label': 'Type' }, ['All', 'BA', 'Backup'].map(t => h('button', { id: 'type-' + t, 'aria-pressed': String(type === t), onclick: () => { type = t; render(); } }, t)))),
-    h('div', { class: 'board' }, groups.map(([s, l]) => h('section', {}, h('h2', {}, s, h('span', {}, l.length)), l.length ? l.map(j => jobRow(j, n)) : h('p', { class: 'none' }, 'None')))));
+  return page('Internships', h('div', { class: 'filters' }, h('input', { type: 'search', id: 'find', value: find, placeholder: 'Search', 'aria-label': 'Search internships', oninput: e => { find = e.target.value; render(); } }), h('div', { class: 'chips glass', role: 'group', 'aria-label': 'Type' }, ['All', 'BA', 'Backup'].map(t => h('button', { id: 'type-' + t, 'aria-pressed': String(type === t), onclick: () => { type = t; render(); } }, t)))),
+    h('div', { class: 'board' }, groups.map(([s, l]) => group(s, l.map(j => jobRow(j, n)), 'None'))));
 }
 
 let lastView = '';
 function render() {
+  if (dragging) { missed = true; return; } // never pull a card away from under a finger
+  missed = false;
   const [view, id] = (location.hash.slice(1) || 'today').split('/'), at = document.activeElement?.id, sel = at === 'find' ? $('find').selectionStart : null;
   const tab = view === 'project' ? 'projects' : view;
-  $('nav').replaceChildren(h('b', { class: 'logo' }, 'Jarvis'), ...[['today', 'Today', 'today'], ['projects', 'Projects', 'projects'], ['internships', 'Internships', 'work']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, 'aria-current': tab === k && 'page' }, icon(i), t)), h('button', { id: 'nav-add', onclick: quick }, icon('add'), 'Quick add'));
+  $('nav').replaceChildren(h('b', { class: 'logo' }, 'Jarvis'), ...[['today', 'Today', 'today'], ['projects', 'Projects', 'projects'], ['internships', 'Internships', 'work']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, 'aria-label': t, 'aria-current': tab === k && 'page' }, icon(i), h('span', {}, t))));
+  if (!$('nav-add')) $('nav').after(h('button', { id: 'nav-add', 'aria-label': 'Quick add', onclick: quick }, icon('add'), h('span', {}, 'Quick add')));
   const y = scrollY;
   $('main').replaceChildren(view === 'projects' ? projectsPage() : view === 'project' ? projectPage(decodeURIComponent(id || '')) : view === 'internships' ? jobsPage() : today());
   document.body.dataset.view = view;
@@ -237,7 +275,7 @@ function render() {
 const back = g.returned();
 await S.load().catch(() => { state.problem = 'This device could not open its saved copy.'; });
 S.onChange(render);
-addEventListener('hashchange', render);
+addEventListener('hashchange', () => (document.startViewTransition && !calm() ? document.startViewTransition(render) : render()));
 if (!g.token()) state.status = navigator.onLine ? 'signin' : 'offline';
 render(); if (back) toast(back);
 S.start();
