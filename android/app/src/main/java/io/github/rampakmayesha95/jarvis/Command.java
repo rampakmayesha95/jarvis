@@ -10,9 +10,9 @@ import java.util.regex.Pattern;
 final class Command {
     enum Kind { CALL, VIDEO, OPEN, TAP, READ, BACK, HOME, DOWN, UP, STOP, HELP, UNKNOWN }
     static final String THIS = "\u0000this";
-    private static final Pattern CALL = Pattern.compile("^(?:open whats ?app and )?(video call|voice call|call|ring|phone)\\s+(.+?)(?:\\s+(?:on|in|using|with|through|via) whats ?app)?$");
-    private static final Pattern OPEN = Pattern.compile("^(?:open|launch|start|go to)\\s+(?:the |my )?(.+?)(?: app)?$"), TAP = Pattern.compile("^(?:tap|press|click|touch)(?: on)?\\s+(?:the )?(.+?)(?: button)?$");
-    private static final Pattern RISKY = Pattern.compile("\\b(send|delete|remove|pay|buy|order|confirm|transfer|submit|post|call|reply|share|sign out|log ?out|uninstall|erase|clear)\\b");
+    private static final Pattern CALL = Pattern.compile("^(?:open whats ?app and )?(video call|voice call|call|ring|phone|telepon|telpon|telfon|hubungi)\\s+(.+?)(?:\\s+(?:on|in|using|with|through|via|di|lewat|pakai|pake) (?:whats ?app|wa))?$");
+    private static final Pattern OPEN = Pattern.compile("^(?:open|launch|start|go to|buka)\\s+(?:the |my )?(.+?)(?: app)?$"), TAP = Pattern.compile("^(?:tap|press|click|touch|pencet|tekan|klik)(?: on)?\\s+(?:the )?(.+?)(?: button)?$");
+    private static final Pattern RISKY = Pattern.compile("\\b(send|delete|remove|pay|buy|order|confirm|transfer|submit|post|call|reply|share|sign out|log ?out|uninstall|erase|clear|kirim|hapus|bayar|beli|pesan sekarang|telepon|panggil|panggilan|bagikan|balas|keluar)\\b");
     private static final Pattern PRIVATE = Pattern.compile("bank|maybank|maya\\b|cimb|rhb|hsbc|ocbc|uob|bsn|ambank|bimb|muamalat|touchngo|tngd|ewallet|wallet|boost|bigpay|paypal|wise|gxs|aeon|openai|authenticator|1password|bitwarden|lastpass");
     final Kind kind;
     final String what;
@@ -27,12 +27,12 @@ final class Command {
     static Command parse(String said) {
         String s = clean(said);
         Matcher m;
-        if (s.matches("(ok |okay )?W( it| that| for| for now)?( W)?( jarvis)?".replace("W", "(stop|cancel|never ?mind|nothing|no thanks|go away|that'?s all|that is all|that'?s it|i'?m done|bye|goodbye|thanks|thank you)"))) return new Command(Kind.STOP, "");
-        if (s.matches("(go )?back")) return new Command(Kind.BACK, "");
+        if (s.matches("(ok |okay )?W( it| that| for| for now)?( W)?( jarvis)?".replace("W", "(stop|cancel|never ?mind|nothing|no thanks|go away|that'?s all|that is all|that'?s it|i'?m done|bye|goodbye|thanks|thank you|makasih|terima ?kasih|sudah|udah|cukup|berhenti|batal|(ng)?gak? jadi|tidak jadi)"))) return new Command(Kind.STOP, "");
+        if (s.matches("(go )?back|kembali")) return new Command(Kind.BACK, "");
         if (s.matches("(go )?(to )?(the )?home( screen)?")) return new Command(Kind.HOME, "");
-        if (s.matches("scroll( down)?|(go )?down|page down")) return new Command(Kind.DOWN, "");
-        if (s.matches("scroll up|(go )?up|page up")) return new Command(Kind.UP, "");
-        if (s.matches("(what('s| is| do you see)|read|look at)( on)? ?(my|the|this)? ?screen|what do you see|what is this|what's this")) return new Command(Kind.READ, "");
+        if (s.matches("scroll( down)?|(go )?down|page down|(scroll |geser )?ke bawah")) return new Command(Kind.DOWN, "");
+        if (s.matches("scroll up|(go )?up|page up|(scroll |geser )?ke atas")) return new Command(Kind.UP, "");
+        if (s.matches("(what('s| is| do you see)|read|look at)( on)? ?(my|the|this)? ?screen|what do you see|what is this|what's this|(ada )?apa( yang ada)? di layar( ?ku| saya| aku| ini)?|baca layar( ?ku| saya| ini)?")) return new Command(Kind.READ, "");
         if (s.matches("(help|what can you do|what do you do)")) return new Command(Kind.HELP, "");
         if ((m = CALL.matcher(s)).matches()) {
             String who = m.group(2).trim();
@@ -44,8 +44,8 @@ final class Command {
         return new Command(Kind.UNKNOWN, s);
     }
 
-    static boolean yes(String said) { return clean(said).matches("(yes|yeah|yep|yup|ya|sure|ok|okay|correct|right|go|do it|go ahead|confirm|call)( .*)?") && !no(said); }
-    static boolean no(String said) { return clean(said).matches("(.* )?(no|nope|don't|do not|stop|cancel|wrong|wait|never ?mind)( .*)?"); }
+    static boolean yes(String said) { return clean(said).matches("(yes|yeah|yep|yup|ya|sure|ok|okay|correct|right|go|do it|go ahead|confirm|call|iya|yoi|oke|okey|boleh|lanjut|betul|benar|silakan)( .*)?") && !no(said); }
+    static boolean no(String said) { return clean(said).matches("(.* )?(no|nope|don't|do not|stop|cancel|wrong|wait|never ?mind|tidak|tak|(e?ng)?gak?|ndak|jangan|batal|bukan|salah|tunggu|berhenti)( .*)?"); }
     /** Things that are hard to undo, so Jarvis asks first. */
     static boolean risky(String label) { return RISKY.matcher(label.toLowerCase(Locale.ENGLISH)).find(); }
     /** Banking, wallets, passwords and ChatGPT. Jarvis never reads or taps there. */

@@ -8,22 +8,25 @@ import java.nio.FloatBuffer;
 import java.util.Arrays;
 import java.util.Collections;
 
-/** Listens for "Hey Jarvis". It keeps only about two seconds of sound in memory and never saves or sends any. */
+/** Listens for "Jarvis", alone or in a phrase such as "Good morning, Jarvis". It keeps only about two seconds of sound in memory and never saves or sends any. */
 final class WakeWord implements AutoCloseable {
     static final int STEP = 1280, RATE = 16000; // 80 ms of sound at a time
     private static final int LOOK = STEP + 480, MELS = 32, FRAMES = 76, PARTS = 16, SIZE = 96;
     private final OrtEnvironment env = OrtEnvironment.getEnvironment();
-    private final OrtSession mel, embed, word;
+    private final OrtSession mel, embed, word, name;
+    /** How sure the name listener must be. Tested against hours of real English and Indonesian speech. */
+    static final float NAME = .95f;
     private final float[] sound = new float[LOOK], mels = new float[FRAMES * MELS], parts = new float[PARTS * SIZE];
     private int heard;
 
-    WakeWord(byte[] melModel, byte[] embedModel, byte[] wordModel) throws OrtException {
+    WakeWord(byte[] melModel, byte[] embedModel, byte[] wordModel, byte[] nameModel) throws OrtException {
         OrtSession.SessionOptions o = new OrtSession.SessionOptions();
         o.setIntraOpNumThreads(1);
         o.setInterOpNumThreads(1);
         mel = env.createSession(melModel, o);
         embed = env.createSession(embedModel, o);
         word = env.createSession(wordModel, o);
+        name = env.createSession(nameModel, o);
         reset();
     }
 
@@ -37,7 +40,9 @@ final class WakeWord implements AutoCloseable {
         for (int i = 0; i < m.length; i++) m[i] = m[i] / 10 + 2;
         push(mels, m);
         push(parts, run(embed, mels, 1, FRAMES, MELS, 1));
-        float p = run(word, parts, 1, PARTS, SIZE)[0];
+        float n = run(name, parts, 1, PARTS, SIZE)[0];
+        // both listeners get a say, and .5 means yes for either one
+        float p = Math.max(run(word, parts, 1, PARTS, SIZE)[0], n < NAME ? .5f * n / NAME : .5f + .5f * (n - NAME) / (1 - NAME) + 1e-4f);
         return ++heard < 20 ? 0 : p; // the first moments are only filling the buffers
     }
 
@@ -55,5 +60,5 @@ final class WakeWord implements AutoCloseable {
         }
     }
 
-    @Override public void close() { try { mel.close(); embed.close(); word.close(); } catch (OrtException ignored) { } }
+    @Override public void close() { try { mel.close(); embed.close(); word.close(); name.close(); } catch (OrtException ignored) { } }
 }

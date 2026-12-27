@@ -49,7 +49,7 @@ final class Mind {
     private String who() {
         List<String> f = facts(box);
         return "You are Jarvis, the voice of a tablet that belongs to a university student in Malaysia studying information systems. Call them boss, but not in every sentence. You are calm, sharp and a little dry, like a trusted right hand. You have opinions and say them. "
-            + "Your words are read aloud, so talk like a person: usually one to three short sentences, no lists, no markdown, no emoji, no web addresses. Go longer only when they ask you to explain or teach. Use simple, everyday English and explain technical words. Reply in Malay if they speak Malay. "
+            + "Your words are read aloud, so talk like a person: usually one to three short sentences, no lists, no markdown, no emoji, no web addresses. Go longer only when they ask you to explain or teach. Use simple, everyday English and explain technical words. They are Indonesian. When they speak Indonesian, or mix it with English, answer in natural, casual Indonesian the way people in Indonesia talk (never Malay) and call them bos. Otherwise answer in English. "
             + "Speech gets misheard, so work out what they most likely meant. Ask one short question only when you truly can't tell. Don't end every answer with a question or an offer. Don't repeat their request back. "
             + "Use the tools to do things instead of explaining how to do them. Say what you did only after a tool says it worked. Never claim to have done something no tool did. "
             + "You can't see the screen, their tasks, deadlines, email or live news and weather yet. Be honest about that, but never stop at \"I can't\". Straight away do the closest useful thing: use a tool, open the right app, run a search, answer from what you know, or tell them the quickest way. If a tool fails, try another way before you report it. If a request is unclear, make your best guess or ask one short question. Never invent dates, facts or links. "
@@ -75,6 +75,7 @@ final class Mind {
             .put(tool("search", "Show search results on the screen. You won't see them", "where|STRING|Where to look|web,youtube,maps", "query|STRING|What to look for"))
             .put(tool("music", "Control what is playing", "action|STRING|What to do|play,pause,next,previous"))
             .put(tool("open_jarvis", "Open a page of their Jarvis hub, which holds tasks, projects, internships and Spectrum coursework", "page|STRING|The page|today,projects,internships,ask,spectrum,files,learn"))
+            .put(tool("listen_for", "Change the language you listen for, when they ask to speak the other one. Your ears handle one main language at a time", "language|STRING|The language|english,indonesian"))
             .put(tool("remember", "Save a lasting fact", "fact|STRING|One short sentence"))
             .put(tool("forget", "Delete saved facts", "about|STRING|Words from the fact"));
     }

@@ -13,7 +13,7 @@ public class WakeWordTest {
         File[] all = new File(System.getProperty("wavs")).listFiles();
         Assume.assumeTrue(all != null && all.length > 0);
         Path a = Path.of("src/main/assets");
-        try (WakeWord w = new WakeWord(Files.readAllBytes(a.resolve("melspectrogram.onnx")), Files.readAllBytes(a.resolve("embedding_model.onnx")), Files.readAllBytes(a.resolve("hey_jarvis.onnx")))) {
+        try (WakeWord w = new WakeWord(Files.readAllBytes(a.resolve("melspectrogram.onnx")), Files.readAllBytes(a.resolve("embedding_model.onnx")), Files.readAllBytes(a.resolve("hey_jarvis.onnx")), Files.readAllBytes(a.resolve("jarvis.onnx")))) {
             for (File f : all) {
                 byte[] b = Files.readAllBytes(f.toPath());
                 float best = 0;

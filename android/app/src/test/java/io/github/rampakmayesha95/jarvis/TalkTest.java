@@ -140,6 +140,23 @@ public class TalkTest {
         for (String w : new String[]{"stop the music", "that's it, I quit my degree", "thank my lecturer for me", "nothing works today"}) assertNotEquals(w, Command.Kind.STOP, Command.parse(w).kind);
     }
 
+    @Test public void understandsIndonesian() {
+        Command c = Command.parse("telepon Mama di WhatsApp"); assertEquals(Command.Kind.CALL, c.kind); assertEquals("mama", c.what);
+        assertEquals(Command.Kind.OPEN, Command.parse("buka YouTube").kind); assertEquals(Command.Kind.STOP, Command.parse("makasih Jarvis").kind); assertEquals(Command.Kind.READ, Command.parse("ada apa di layarku?").kind);
+        for (String y : new String[]{"iya", "boleh", "oke lanjut", "ya"}) assertTrue(y, Command.yes(y));
+        for (String n : new String[]{"nggak", "enggak", "gak usah", "jangan", "jangan telepon", "tidak", "ya jangan", "oke batal"}) assertFalse(n, Command.yes(n));
+        assertTrue(Command.risky("Kirim")); assertTrue(Command.risky("Hapus"));
+        assertTrue(Voices.indonesian("Siap bos, tugas kamu besok ada tiga.")); assertTrue(Voices.indonesian("Selamat pagi, bos."));
+        assertFalse(Voices.indonesian("Start with the one due first, boss.")); assertFalse(Voices.indonesian("Your supervisor is Dr Lim."));
+    }
+
+    @Test public void indonesianNoStopsACall() { hear("telepon mum"); assertTrue(Log.all().contains("Calling Mum on WhatsApp. Okay?")); hear("jangan"); assertNull(shadowOf(app).getNextStartedActivity()); }
+
+    @Test public void listensForTheLanguageYouPicked() {
+        Mind.box(app).edit().putString("speak", "id-ID").commit(); speechService();
+        assertEquals("id-ID", ear().getLastRecognizerIntent().getStringExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE));
+    }
+
     @Test public void soundsLikeAMan() {
         int rjs = Voices.score("en-gb-x-rjs-local", "GB", 400, false);
         for (String woman : new String[]{"en-gb-x-gba-local", "en-GB-language", "en-us-x-sfg-local", "en-us-x-tpf-local", "en-GB-SMTf00", "en-us-x-female"}) assertTrue(woman, rjs > Voices.score(woman, "GB", 500, false) && Voices.score("en-us-x-iom-local", "US", 300, false) > Voices.score(woman, "GB", 500, false));

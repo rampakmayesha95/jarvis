@@ -81,7 +81,7 @@ public class MainActivity extends Activity {
         TextView tips = Look.text(this, 15, Look.INK);
         tips.setLineSpacing(0, 1.35f);
         tips.setPadding(0, Look.dp(this, 14), 0, Look.dp(this, 12));
-        tips.setText("\u201cHey Jarvis\u201d, then:\n\u201cOpen YouTube\u201d\n" + (BuildConfig.HANDS ? "\u201cWhat's on my screen?\u201d\n\u201cScroll down\u201d\n\u201cTap search\u201d\n" : "") + "\u201cCall (name) on WhatsApp\u201d, then \u201cyes\u201d or \u201cno\u201d" + (Mind.ready(this) ? "\n\nOr just talk:\n\u201cI have three assignments and no energy. What do I do?\u201d\n\u201cExplain normalisation like I'm five\u201d\n\u201cTell Ahmad I'm running late\u201d\n\u201cRemember my supervisor is Dr Lim\u201d" : ""));
+        tips.setText("\u201cJarvis\u201d, \u201cHey Jarvis\u201d or \u201cGood morning, Jarvis\u201d, then:\n\u201cOpen YouTube\u201d\n" + (BuildConfig.HANDS ? "\u201cWhat's on my screen?\u201d\n\u201cScroll down\u201d\n\u201cTap search\u201d\n" : "") + "\u201cCall (name) on WhatsApp\u201d, then \u201cyes\u201d or \u201cno\u201d" + (Mind.ready(this) ? "\n\nOr just talk:\n\u201cI have three assignments and no energy. What do I do?\u201d\n\u201cExplain normalisation like I'm five\u201d\n\u201cTell Ahmad I'm running late\u201d\n\u201cRemember my supervisor is Dr Lim\u201d" : ""));
         page.addView(tips);
         page.addView(set(Look.text(this, 13, Look.SOFT), "You can close this from recent apps. It keeps listening while its notification is showing. After a restart, open this once and turn it on again.\n"));
         LinearLayout web = new LinearLayout(this);
@@ -102,33 +102,39 @@ public class MainActivity extends Activity {
         page.addView(set(Look.text(this, 13, Look.SOFT), "\nThe results can show names and words from your screen. Check them before you share."));
     }
 
-    /** Lets you hear the voices and keep the one you like. */
+    /** Lets you hear the voices, keep the ones you like, and say which language you speak. */
     private void sound() {
-        head("Its voice");
+        head("Its voice and ears");
         LinearLayout p = Look.panel(this);
         p.setOrientation(LinearLayout.VERTICAL);
+        android.content.SharedPreferences box = Mind.box(this);
+        boolean id = box.getString("speak", "en-US").equals("id-ID");
         TextView now = Look.text(this, 13, Look.SOFT);
-        String saved = Mind.box(this).getString("voice", "");
-        now.setText(saved.isEmpty() ? "A British man, if your tablet has one. Turn up the media volume to hear it." : "You picked " + saved);
+        now.setText("Turn up the media volume to hear it. It reads Indonesian with an Indonesian voice.");
         now.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        p.addView(now);
-        LinearLayout a = new LinearLayout(this); a.setPadding(0, Look.dp(this, 12), 0, 0);
-        add(a, "Hear it", false, () -> hear(now, false));
-        add(a, "Try another voice", false, () -> hear(now, true));
+        p.addView(set(Look.text(this, 15, Look.INK), "How it sounds")); p.addView(now);
+        LinearLayout a = new LinearLayout(this); a.setPadding(0, Look.dp(this, 12), 0, Look.dp(this, 16));
+        add(a, "Hear it", false, () -> hear(now, false, id));
+        add(a, "Next English voice", false, () -> hear(now, true, false));
+        add(a, "Next Indonesian voice", false, () -> hear(now, true, true));
         p.addView(a);
+        p.addView(set(Look.text(this, 15, Look.INK), id ? "It listens for Indonesian" : "It listens for English"));
+        p.addView(set(Look.text(this, 13, Look.SOFT), "Pick the one you speak most. You can also just ask Jarvis to switch."));
+        LinearLayout e = new LinearLayout(this); e.setPadding(0, Look.dp(this, 12), 0, 0);
+        add(e, id ? "Switch to English" : "Switch to Indonesian", false, () -> { box.edit().putString("speak", id ? "en-US" : "id-ID").apply(); draw(); });
+        p.addView(e);
         page.addView(p);
     }
 
-    private void hear(TextView now, boolean next) {
-        if (voice == null) { voice = new android.speech.tts.TextToSpeech(this, s -> runOnUiThread(() -> { if (s == android.speech.tts.TextToSpeech.SUCCESS) { Voices.use(voice, this); sample(now, next); } else { now.setText("This tablet has no voice for speaking."); voice = null; } }), Voices.ENGINE); return; }
-        sample(now, next);
+    private void hear(TextView now, boolean next, boolean id) {
+        if (voice == null) { voice = new android.speech.tts.TextToSpeech(this, s -> runOnUiThread(() -> { if (s == android.speech.tts.TextToSpeech.SUCCESS) sample(now, next, id); else { now.setText("This tablet has no voice for speaking."); voice = null; } }), Voices.ENGINE); return; }
+        sample(now, next, id);
     }
 
-    private void sample(TextView now, boolean next) {
-        android.speech.tts.Voice v = next ? Voices.next(voice, this) : Voices.use(voice, this);
+    private void sample(TextView now, boolean next, boolean id) {
+        android.speech.tts.Voice v = next ? Voices.next(voice, this, id) : Voices.use(voice, this, id);
         now.setText(v == null ? "I can only find the tablet's normal voice. Install Speech Services by Google from the Play Store for more." : "Now playing " + v.getName() + (next ? ". It is saved." : ""));
-        voice.speak("Good evening, boss. Jarvis here, ready when you are.", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "sample");
-        if (next && JarvisService.on != null) JarvisService.on.newVoice();
+        voice.speak(id ? "Selamat malam, bos. Jarvis di sini, siap membantu." : "Good evening, boss. Jarvis here, ready when you are.", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "sample");
     }
 
     private void mind() {

@@ -140,7 +140,7 @@ public class JarvisService extends Service {
         AudioManager am = getSystemService(AudioManager.class);
         AudioRecord mic = null;
         boolean called = false;
-        try (WakeWord w = new WakeWord(model("melspectrogram.onnx"), model("embedding_model.onnx"), model("hey_jarvis.onnx"))) {
+        try (WakeWord w = new WakeWord(model("melspectrogram.onnx"), model("embedding_model.onnx"), model("hey_jarvis.onnx"), model("jarvis.onnx"))) {
             short[] step = new short[WakeWord.STEP];
             long spent = 0, steps = 0;
             while (ear == me) {
@@ -154,7 +154,7 @@ public class JarvisService extends Service {
                     mic.startRecording();
                     if (mic.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) throw new IllegalStateException("microphone busy");
                     w.reset();
-                    Log.add("Waiting for \"Hey Jarvis\"");
+                    Log.add("Waiting for \"Jarvis\"");
                 }
                 int got = 0;
                 while (got < step.length && ear == me) { int n = mic.read(step, got, step.length - got); if (n < 0) throw new IllegalStateException("microphone " + n); got += n; }
@@ -162,7 +162,7 @@ public class JarvisService extends Service {
                 float sure = w.hear(step);
                 spent += System.nanoTime() - t;
                 if (++steps == 250) Log.add(String.format(Locale.US, "Listening uses %.1f ms of every 80 ms", spent / 1e6 / steps));
-                if (sure > .2f) Log.add(String.format(Locale.US, "Heard something like Hey Jarvis: %.0f%%", sure * 100));
+                if (sure > .2f) Log.add(String.format(Locale.US, "Heard something like Jarvis: %.0f%%", sure * 100));
                 if (sure > SURE && ear == me) { ear = null; called = true; break; }
             }
         } catch (InterruptedException ignored) {
@@ -215,7 +215,14 @@ public class JarvisService extends Service {
                 Log.add(quiet ? "Nobody spoke" : "Speech error " + e);
                 if (quiet) missed(); else say(e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ? "I need internet to understand words." : "The speech service had a problem.", JarvisService.this::rest); }
         });
-        speech.startListening(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US").putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName()));
+        speech.startListening(languages(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName())));
+    }
+
+    /** Listens for the language you picked, and asks newer Android to notice when you switch to the other one. */
+    private Intent languages(Intent i) {
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, Mind.box(this).getString("speak", "en-US"));
+        if (Build.VERSION.SDK_INT >= 34) { ArrayList<String> both = new ArrayList<>(java.util.Arrays.asList("en-US", "id-ID")); i.putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_SWITCH, RecognizerIntent.LANGUAGE_SWITCH_BALANCED).putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_SWITCH_ALLOWED_LANGUAGES, both).putExtra(RecognizerIntent.EXTRA_ENABLE_LANGUAGE_DETECTION, true).putStringArrayListExtra(RecognizerIntent.EXTRA_LANGUAGE_DETECTION_ALLOWED_LANGUAGES, both); }
+        return i;
     }
 
     private static String first(Bundle b) { ArrayList<String> l = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION); return l == null || l.isEmpty() ? "" : l.get(0).trim(); }
@@ -394,6 +401,7 @@ public class JarvisService extends Service {
         queued++;
         if (core != null) core.mode(CoreView.SPEAK);
         if (sub != null) sub.setText("");
+        if (voiceReady) Voices.fit(voice, this, s);
         if (!voiceReady || voice.speak(s, TextToSpeech.QUEUE_ADD, null, mine + ":s") != TextToSpeech.SUCCESS) ui.postDelayed(() -> saidOne(mine, 1), 1500);
     }
 
@@ -408,6 +416,7 @@ public class JarvisService extends Service {
 
     private String use(String name, JSONObject a) {
         Log.add("Doing: " + name);
+        if (name.equals("listen_for")) { boolean id = a.optString("language").equals("indonesian"); Mind.box(this).edit().putString("speak", id ? "id-ID" : "en-US").apply(); return "Now listening for " + (id ? "Indonesian" : "English") + "."; }
         if (name.equals("remember")) return mind.remember(a.optString("fact"));
         if (name.equals("forget")) return mind.forget(a.optString("about"));
         if (name.equals("music")) {
@@ -460,6 +469,7 @@ public class JarvisService extends Service {
         int mine = ++turn;
         afterSpeaking = () -> { if (mine == turn) { afterSpeaking = null; then.run(); } };
         if (line != null) { line.setText(text); sub.setText(""); core.mode(CoreView.SPEAK); }
+        if (voiceReady) Voices.fit(voice, this, text);
         if (!voiceReady || voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, String.valueOf(mine)) != TextToSpeech.SUCCESS) ui.postDelayed(() -> spoken(String.valueOf(mine)), 2500);
         else ui.postDelayed(() -> spoken(String.valueOf(mine)), 60000); // in case the voice never reports back
     }
