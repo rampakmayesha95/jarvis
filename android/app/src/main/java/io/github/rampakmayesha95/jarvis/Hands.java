@@ -132,6 +132,7 @@ public class Hands extends AccessibilityService {
     private Rect lastBox; private String lastApp = ""; private long lastTime; // where a finger or Jarvis last scrolled, nothing else
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) { Focus.guard(this, e.getPackageName()); return; }
         if (e.getEventType() != AccessibilityEvent.TYPE_VIEW_SCROLLED || Command.offLimits(e.getPackageName())) return;
         AccessibilityNodeInfo n = e.getSource();
         if (n != null && sideways(n) == null) used(n);

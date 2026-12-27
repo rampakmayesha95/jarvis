@@ -152,8 +152,25 @@ public class TakeoverTest {
         ears(); answers.add(part("{\"text\":\"Done, boss.\"}"));
         ear().triggerOnResults(words("I want you to write a message to")); pass(3500); assertFalse("still waiting", Log.all().contains("You said"));
         ear().triggerOnPartialResults(words("my lecturer")); pass(2500); assertFalse("never cuts in while you talk", Log.all().contains("You said"));
-        ear().triggerOnResults(words("my lecturer about the deadline")); pass(1500); assertFalse(Log.all().contains("You said"));
+        ear().triggerOnResults(words("my lecturer about the deadline")); pass(900); assertFalse(Log.all().contains("You said"));
         pass(1500); assertTrue(Log.all(), Log.all().contains("You said: I want you to write a message to my lecturer about the deadline")); until(() -> asked.size() == 1);
+    }
+
+    @Test public void thinksWhileYouAreStillTalking() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); ears();
+        answers.add(call("tap", "\"number\":" + number("Communities"))); answers.add(part("{\"text\":\"Done.\"}"));
+        ear().triggerOnPartialResults(words("show me the page with the clubs")); pass(400); for (int i = 0; i < 100 && asked.isEmpty(); i++) { Thread.sleep(15); shadowOf(Looper.getMainLooper()).idle(); }
+        assertEquals("already asked", 1, asked.size()); Thread.sleep(300); pass(300); assertTrue("but nothing is touched before you are done", did.isEmpty()); assertFalse(Log.all().contains("You said"));
+        pass(1200); until(() -> !did.isEmpty()); assertEquals(Arrays.asList("tap Communities"), did); assertTrue(Log.all(), Log.all().contains("Had a head start"));
+    }
+
+    @Test public void droppedWhenYouGoOnTalking() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); ears();
+        answers.add(call("tap", "\"number\":" + number("Delete"))); answers.add(call("tap", "\"number\":" + number("Communities"))); answers.add(part("{\"text\":\"Done.\"}"));
+        ear().triggerOnPartialResults(words("get rid of the thing")); pass(400); for (int i = 0; i < 100 && asked.isEmpty(); i++) { Thread.sleep(15); shadowOf(Looper.getMainLooper()).idle(); }
+        Thread.sleep(200); ear().triggerOnPartialResults(words("get rid of the thing no wait show me the clubs page")); pass(400); for (int i = 0; i < 100 && asked.size() < 2; i++) { Thread.sleep(15); shadowOf(Looper.getMainLooper()).idle(); }
+        pass(1300); until(() -> !did.isEmpty()); assertEquals("only the whole sentence counts", Arrays.asList("tap Communities"), did); assertFalse(c.get().asking());
+        assertFalse("the first try left no trace", asked.get(1).contains("\"get rid of the thing\\n"));
     }
 
     @Test public void clearCommandsDoNotWait() { ears(); ear().triggerOnPartialResults(words("open communities")); pass(2500); assertEquals(Arrays.asList("tap Communities"), did); }
@@ -280,6 +297,21 @@ public class TakeoverTest {
         for (String x : new String[]{"A primary key identifies each row.", "You're welcome, boss.", "I'm fine, just a little bored."}) assertFalse(x, Local.CLAIM.matcher(x).find());
         java.util.Map<String, Object> m = new java.util.HashMap<>(); m.put("seconds", new com.google.gson.JsonPrimitive(300.0)); m.put("name", new com.google.gson.JsonPrimitive("Ibu")); m.put("video", true); m.put("minute", 5.0);
         org.json.JSONObject a = Local.plain(m); assertEquals(300, a.getInt("seconds")); assertEquals("Ibu", a.getString("name")); assertTrue(a.getBoolean("video")); assertEquals("5", a.getString("minute"));
+    }
+
+    /** From a real video: this went to the small brain, which can't see, and it opened Spotify. */
+    @Test public void whatYouSeeGoesToTheOneThatCanSee() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); boolean[] blind = {false};
+        Local.stand = x -> { blind[0] = true; Local.Answer a = new Local.Answer(); a.tool = "play"; a.args.put("query", x.replace("play the ", "")); return a; };
+        try {
+            for (String w : new String[]{"play the video with the bold guy", "put on the one with the triangle", "like the second comment", "buka video yang ada segitiganya", "open that football one"}) {
+                int n = asked.size(); answers.clear(); answers.add(call("tap", "\"number\":" + number("Communities"))); hear(w); until(() -> asked.size() > n);
+                assertTrue(w + " needs the picture", asked.get(n).contains("inlineData")); assertTrue(w + " needs the list", asked.get(n).contains("SCREEN of")); assertFalse(w, blind[0]); c.get().cancel(); pass(500);
+            }
+        } finally { Local.stand = null; }
+        for (String w : new String[]{"video with the bolt guy", "the first video", "video yang kedua", "the song about rain"}) assertTrue(w, Command.shown(w));
+        for (String w : new String[]{"mr loverman", "video games lana del rey", "blinding lights", "hindia", "one direction"}) assertFalse(w, Command.shown(w));
+        assertEquals(Command.Kind.BACK, Command.parse("close the video").kind);
     }
 
     @Test public void knowsAPersonFromAThing() {

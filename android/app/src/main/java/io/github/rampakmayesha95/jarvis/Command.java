@@ -32,7 +32,7 @@ final class Command {
         if (s.matches("(ok |okay )?W( it| that| for| for now)?( W)?( jarvis)?".replace("W", "(stop|cancel|never ?mind|nothing|no thanks|go away|that'?s all|that is all|that'?s it|i'?m done|bye|goodbye|thanks|thank you|makasih|terima ?kasih|sudah|udah|cukup|berhenti|batal|(ng)?gak? jadi|tidak jadi|shut up|be quiet|quiet|silence|stop talking|stop scrolling|diam|makasih ya|udah cukup)"))) return new Command(Kind.STOP, "");
         if (s.matches("(hold on|hang on|wait|one|just|give me|tunggu|bentar|sebentar)( (a|one|for a))?( (sec|second|moment|minute|min|dulu|sebentar|bentar|ya))*( (let me think|i'?m thinking))?") && !s.matches("one|just|give me")) return new Command(Kind.WAIT, "");
         if (s.matches("(and |do (it|that) |one more |once |a bit |a little |a little bit |some )?(again|more|once more|one more time|do it again|do that again)( please)?|one more( time)?|lagi|sekali lagi|(turun|naik|geser|scroll) lagi")) return new Command(Kind.AGAIN, s);
-        if (s.matches("(go )?back|kembali")) return new Command(Kind.BACK, "");
+        if (s.matches("(go )?back|kembali|(close|exit|leave|tutup|keluar dari) (the |this |that )?(video|page|photo|picture|chat|post|article|halaman|foto|videonya?)( ini| itu)?")) return new Command(Kind.BACK, "");
         if (s.matches("(go )?(to )?(the )?home( screen)?")) return new Command(Kind.HOME, "");
         if ((m = TAKE.matcher(s)).matches()) return new Command(Kind.TAKEOVER, m.group(1) == null ? "" : m.group(1).trim());
         if (s.matches("(turn|switch) off take ?over|take ?over off|matikan take ?over")) return new Command(Kind.RELEASE, "");
@@ -210,9 +210,31 @@ final class Command {
         return new Command(k, where, end);
     }
 
+    /** False when "remind me" comes after another job, as in "open WhatsApp and remind me", so that both get done. */
+    static boolean reminder(String said) {
+        Matcher m = Pattern.compile("(?i)\\b(remind me|(set|make)( me)? a reminder|ingatkan|ingetin|ingatin|pengingat)\\b").matcher(said); if (!m.find()) return true;
+        String b = said.substring(0, m.start()).replaceAll("(?i)[, ]*\\b(and|then|dan|terus|please|can you|could you|tolong|buat|pasang)\\b[, ]*$", "").trim();
+        Kind k = b.isEmpty() ? Kind.UNKNOWN : parse(b).kind; return k == Kind.UNKNOWN || k == Kind.HELP;
+    }
+
+    private static final Pattern FOCUS = Pattern.compile("(?:start |begin |set |mulai )?(?:a |an |the )?(?:" + NUMBER + " ?" + UNIT + " )?(?:focus|fokus|pomodoro|study)(?: (?:mode|timer|time|session))?(?: on)?(?: (?:for|selama))?(?: " + NUMBER + " ?" + UNIT + ")?"),
+        FOCUSING = Pattern.compile("(?:help me |i want to |i need to |let me |aku mau |let s )(?:focus|fokus|study)(?: (?:for|selama))? " + NUMBER + " ?" + UNIT);
+    /** Minutes to focus for. 0 ends it, -2 asks how long is left, -1 means this is about something else. */
+    static int focus(String said) {
+        String s = plain(said).replaceAll("^(please |jarvis )+| (please|jarvis|boss|now)$", "");
+        if (s.matches("(stop|end|cancel|quit|turn off|berhenti|selesai|matikan)( the| my)? (focus|fokus|focusing|pomodoro)( mode| timer| session)?")) return 0;
+        if (s.matches("how (long|much time|many minutes)( is| do i have)? (left|until|till).*(focus|fokus).*|(focus|fokus) (time )?left|berapa lama lagi fokus(nya)?")) return -2;
+        Matcher m = FOCUS.matcher(s); boolean ok = m.matches(); if (!ok) { m = FOCUSING.matcher(s); ok = m.matches(); if (!ok) return -1; return minutes(m.group(1), m.group(2)); }
+        if (s.matches("(the )?study")) return -1;
+        return m.group(1) != null ? minutes(m.group(1), m.group(2)) : m.group(3) != null ? minutes(m.group(3), m.group(4)) : 25;
+    }
+    private static int minutes(String n, String u) { int x = number(n), per = u.matches("hour|jam") ? 60 : u.matches("minute|menit") ? 1 : 0; return x < 0 ? per / 2 : per == 0 ? Math.max(1, x / 60) : x * per; }
+
     /** What "take me to" may be about on the tablet itself, or nothing. */
     static String place(Command c) { return c.with == null ? "" : c.with.optString("maybe"); }
 
+    /** Whether this describes something you can see, such as "the video with the bald guy", and not a title to search for. */
+    static boolean shown(String s) { return plain(s).matches("(?:.* )?(?:(?:the |that |this |a )?(?:videos?|clip|one|thing|picture|thumbnail|song|post) (?:with|where|that|about|of|in|on|by|yang|next|below|above)|(?:first|second|third|fourth|last|top|bottom|left|right|middle|next) (?:video|one|clip|song|post|result)|video (?:pertama|kedua|terakhir|itu|ini|yang))(?: .*)?"); }
     static boolean yes(String said) { return clean(said).matches("(yes|yeah|yep|yup|ya|sure|ok|okay|correct|right|go|do it|go ahead|confirm|call|iya|yoi|oke|okey|boleh|lanjut|betul|benar|silakan)( .*)?") && !no(said); }
     static boolean no(String said) { return clean(said).matches("(.* )?(no|nope|don't|do not|stop|cancel|wrong|wait|never ?mind|tidak|tak|(e?ng)?gak?|ndak|jangan|batal|bukan|salah|tunggu|berhenti)( .*)?"); }
     /** Things that are hard to undo, so Jarvis asks first. */

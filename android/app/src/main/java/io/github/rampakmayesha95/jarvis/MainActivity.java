@@ -70,6 +70,9 @@ public class MainActivity extends Activity {
         row("Contacts", "To find who you want to call. Names stay on this tablet", has(Manifest.permission.READ_CONTACTS), () -> requestPermissions(new String[]{Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE}, 3));
         if (BuildConfig.HANDS) row("Jarvis hands", "To see the screen and tap", Hands.on != null, this::hands);
 
+        reminders();
+        focus();
+        chats();
         mind();
         brain();
         takeover();
@@ -190,6 +193,61 @@ public class MainActivity extends Activity {
             p.addView(a);
         }
         page.addView(p);
+    }
+
+    private LinearLayout card(String title, String about) {
+        LinearLayout p = Look.panel(this); p.setOrientation(LinearLayout.VERTICAL);
+        p.addView(set(Look.text(this, 15, Look.INK), title)); if (!about.isEmpty()) p.addView(set(Look.text(this, 13, Look.SOFT), about)); page.addView(p); return p;
+    }
+    private LinearLayout acts(LinearLayout p) { LinearLayout a = new LinearLayout(this); a.setPadding(0, Look.dp(this, 12), 0, 0); p.addView(a); return a; }
+
+    private void reminders() {
+        head("Reminders");
+        java.util.List<Remind.One> l = Remind.all(this); java.time.ZonedDateTime now = java.time.ZonedDateTime.now();
+        LinearLayout p = card(l.isEmpty() ? "Nothing to remember right now" : l.size() == 1 ? "1 reminder" : l.size() + " reminders", "Say \u201cJarvis, remind me to call mum tomorrow at 9\u201d, or type it here.");
+        for (Remind.One x : l) {
+            LinearLayout r = new LinearLayout(this), t = new LinearLayout(this); r.setGravity(android.view.Gravity.CENTER_VERTICAL); r.setPadding(0, Look.dp(this, 12), 0, 0); t.setOrientation(LinearLayout.VERTICAL);
+            t.addView(set(Look.text(this, 15, Look.INK), x.text)); t.addView(set(Look.text(this, 13, Look.SOFT), When.say(x.when(), now) + (x.repeat.isEmpty() ? "" : x.repeat.equals("day") ? ", every day" : x.repeat.equals("week") ? ", every week" : ", every weekday")));
+            r.addView(t, new LinearLayout.LayoutParams(0, -2, 1)); TextView d = Look.button(this, "Delete", false); d.setContentDescription("Delete " + x.text); d.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Delete this reminder?").setMessage(x.text).setPositiveButton("Delete", (q, w) -> { Remind.remove(this, x.id); draw(); }).setNegativeButton("Keep it", null).show()); r.addView(d); p.addView(r);
+        }
+        EditText e = new EditText(this); e.setHint("Submit the ERD on Friday at 5 pm"); e.setTextColor(Look.INK); e.setHintTextColor(Look.SOFT); e.setTextSize(16); e.setSingleLine(true); e.setBackground(Look.box(this, Look.BACK, Look.LINE, 10)); e.setPadding(Look.dp(this, 14), Look.dp(this, 12), Look.dp(this, 14), Look.dp(this, 12));
+        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-1, -2); ep.topMargin = Look.dp(this, 14); p.addView(e, ep);
+        TextView err = Look.text(this, 14, Look.BLUE); err.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); err.setVisibility(View.GONE); err.setPadding(0, Look.dp(this, 8), 0, 0); p.addView(err);
+        add(acts(p), "Add reminder", true, () -> {
+            When w = When.read("remind me " + e.getText(), java.time.ZonedDateTime.now()); String no = w.what.isEmpty() ? "Write what to remember." : w.over ? "That time has already passed." : w.at == null ? "Add a time, such as tomorrow at 9 am." : "";
+            if (!no.isEmpty()) { err.setText(no); err.setVisibility(View.VISIBLE); return; }
+            Remind.add(this, w.what, w.at, w.repeat); draw();
+        });
+    }
+
+    private void focus() {
+        head("Focus");
+        int left = Focus.left(this), n = Focus.blocked(this).size();
+        LinearLayout p = card(left > 0 ? left + (left == 1 ? " minute left" : " minutes left") : "Focus timer", n == 0 ? "Choose the apps that distract you. They close by themselves while focus is on." : (n == 1 ? "1 app is" : n + " apps are") + " blocked while focus is on." + (Hands.on == null ? " Turn on Jarvis hands first, or it can't close them." : ""));
+        LinearLayout a = acts(p);
+        if (left > 0) add(a, "End focus", true, () -> { Focus.stop(this); draw(); }); else for (int m : new int[]{25, 45, 60}) add(a, m + " min", m == 25, () -> { android.widget.Toast.makeText(this, Focus.start(this, m), android.widget.Toast.LENGTH_LONG).show(); draw(); });
+        add(a, "Choose apps", false, this::distracting);
+    }
+    private void distracting() {
+        java.util.List<android.content.pm.ResolveInfo> l = getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0); l.removeIf(x -> x.activityInfo.packageName.equals(getPackageName()) || x.activityInfo.packageName.equals("com.android.settings"));
+        java.util.Set<String> on = Focus.blocked(this); l.sort((x, y) -> { boolean a = on.contains(x.activityInfo.packageName), b = on.contains(y.activityInfo.packageName); return a != b ? a ? -1 : 1 : x.loadLabel(getPackageManager()).toString().compareToIgnoreCase(y.loadLabel(getPackageManager()).toString()); });
+        String[] names = new String[l.size()]; boolean[] tick = new boolean[l.size()]; for (int i = 0; i < names.length; i++) { names[i] = l.get(i).loadLabel(getPackageManager()).toString(); tick[i] = on.contains(l.get(i).activityInfo.packageName); }
+        new AlertDialog.Builder(this).setTitle("Block while I focus").setMultiChoiceItems(names, tick, (d, i, y) -> { if (y) on.add(l.get(i).activityInfo.packageName); else on.remove(l.get(i).activityInfo.packageName); }).setPositiveButton("Save", (d, w) -> { Mind.box(this).edit().putStringSet("distracting", on).apply(); draw(); }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void chats() {
+        head("WhatsApp filter");
+        android.content.SharedPreferences b = Mind.box(this); boolean may = getSystemService(android.app.NotificationManager.class).isNotificationListenerAccessGranted(new android.content.ComponentName(this, Chats.class)), on = may && b.getBoolean("chatFilter", false);
+        java.util.Map<String, Boolean> known = Chats.known(this); java.util.Map<String, Integer> held = Chats.held(this); int sum = 0; for (int x : held.values()) sum += x;
+        LinearLayout p = card(on ? "Groups are held back" : "Quiet the group chats", !may ? "People still come through. Groups don't, unless you choose them. Held messages stay unread in WhatsApp. Jarvis only looks at WhatsApp's notifications, and nothing leaves this tablet." : on ? (sum == 0 ? "Nothing held back yet." : sum + (sum == 1 ? " message" : " messages") + " held back: " + held.toString().replaceAll("[{}]", "").replace("=", " ")) : "It is off. All notifications come through.");
+        LinearLayout a = acts(p);
+        if (!may) { add(a, "Allow it", false, () -> new AlertDialog.Builder(this).setTitle("Let Jarvis see notifications?").setMessage("On the next page, turn on Jarvis WhatsApp filter.\n\nIf Android says the setting is restricted: open Settings, Apps, Jarvis test, the three dots, Allow restricted settings. Then come back.").setPositiveButton("Open settings", (d, w) -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))).setNegativeButton("Not now", null).show()); return; }
+        add(a, on ? "Turn off" : "Turn on", !on, () -> { b.edit().putBoolean("chatFilter", !on).apply(); draw(); });
+        if (!known.isEmpty()) add(a, "Choose chats", false, () -> {
+            String[] names = known.keySet().toArray(new String[0]), show = new String[names.length]; boolean[] tick = new boolean[names.length]; for (int i = 0; i < names.length; i++) { show[i] = names[i] + (known.get(names[i]) ? " (group)" : ""); tick[i] = Chats.comes(b, names[i], known.get(names[i])); }
+            new AlertDialog.Builder(this).setTitle("Who may come through?").setMultiChoiceItems(show, tick, (d, i, y) -> Chats.choose(b, names[i], y)).setPositiveButton("Done", (d, w) -> draw()).show();
+        });
+        if (sum > 0) add(a, "Clear the count", false, () -> { Chats.clear(this); draw(); });
     }
 
     /** Its own brain, which runs on the tablet. */

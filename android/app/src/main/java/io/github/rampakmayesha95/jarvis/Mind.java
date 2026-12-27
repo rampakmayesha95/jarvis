@@ -48,8 +48,8 @@ final class Mind {
     private boolean blind; // true when Google refused a picture in this job
     private final List<String> lately = new ArrayList<>();
     /** Quick commands don't go through Gemini, so this tells it about them the next time you talk. */
-    synchronized void lately(String what) { lately.add(what); while (lately.size() > 6) lately.remove(0); }
-    private synchronized String caughtUp() { if (lately.isEmpty()) return ""; String s = "(Since we last talked, I did these for them: " + String.join("; ", lately) + ".)\n"; lately.clear(); return s; }
+    void lately(String what) { synchronized (lately) { lately.add(what); while (lately.size() > 6) lately.remove(0); } } // its own lock, so the screen never waits for a thought
+    private String caughtUp() { synchronized (lately) { if (lately.isEmpty()) return ""; String s = "(Since we last talked, I did these for them: " + String.join("; ", lately) + ".)\n"; lately.clear(); return s; } }
     /** Models that were busy or slow a moment ago, and when to try them again. */
     private final java.util.Map<String, Long> tired = new java.util.concurrent.ConcurrentHashMap<>();
     /** True when every free model is busy or used up. */
@@ -101,6 +101,8 @@ final class Mind {
             .put(tool("whatsapp_message", "Text someone on WhatsApp. Opens their chat, writes the message and asks for a yes before sending. Use this for any text, message or tell request", "name|STRING|The person or group, exactly as written on the screen if you can see it", "text?|STRING|The message as the person would write it. Leave out if they didn't say what to write"))
             .put(tool("set_timer", "Start a timer", "seconds|INTEGER|How long", "label?|STRING|What it is for"))
             .put(tool("set_alarm", "Set an alarm for the next time it is this time", "hour|INTEGER|0 to 23", "minute|INTEGER|0 to 59", "label?|STRING|What it is for"))
+            .put(tool("remind", "Set a reminder that rings on the tablet. Only use a time they gave. If they gave none, ask for it", "text|STRING|What to remind them of, in a few words", "at|STRING|Local time as yyyy-MM-ddTHH:mm", "repeat?|STRING|Only if it repeats|day,workday,week"))
+            .put(tool("focus", "Start a focus timer that blocks the distracting apps they chose. 0 minutes ends it", "minutes|INTEGER|How long, 25 if not said"))
             .put(tool("add_event", "Open the calendar with an event filled in. The person presses save", "title|STRING|The event", "start|STRING|Local time as yyyy-MM-ddTHH:mm", "minutes?|INTEGER|Length, 60 if not said", "notes?|STRING|Details"))
             .put(tool("search", "Show search results on the screen. You won't see them", "where|STRING|Where to look|web,youtube,maps", "query|STRING|What to look for"))
             .put(tool("music", "Control what is playing", "action|STRING|What to do|play,pause,next,previous"))
@@ -134,7 +136,7 @@ final class Mind {
         if (System.currentTimeMillis() - last > 30 * 60000) talk.clear();
         last = System.currentTimeMillis();
         while (talk.size() > KEEP) { talk.remove(0); while (!talk.isEmpty() && !plainUser(talk.get(0))) talk.remove(0); }
-        int from = talk.size();
+        int from = talk.size(); List<String> back; synchronized (lately) { back = new ArrayList<>(lately); }
         blind = false;
         boolean nudged = false; // silence gets one more push
         JSONArray ask = new JSONArray().put(new JSONObject().put("text", caughtUp() + said));
@@ -179,7 +181,7 @@ final class Mind {
                 if (end) { talk.add(turn("model", new JSONArray().put(new JSONObject().put("text", "Asking for a yes.")))); return false; }
             }
             throw new Problem(0, "I went round in circles on that one.");
-        } catch (Problem | JSONException | RuntimeException e) { while (talk.size() > from) talk.remove(talk.size() - 1); throw e; }
+        } catch (Problem | JSONException | RuntimeException e) { while (talk.size() > from) talk.remove(talk.size() - 1); synchronized (lately) { lately.addAll(0, back); } throw e; }
     }
 
     /** Drops what was on earlier screens. It is old news, slows every answer down, and is nobody's business later. */

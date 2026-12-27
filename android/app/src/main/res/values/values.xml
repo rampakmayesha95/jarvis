@@ -2,6 +2,8 @@
 <resources>
     <string name="hands_about">Lets Jarvis read the screen and tap for you, only when you ask it to. It never works in banking or wallet apps, and nothing on the screen is saved or sent anywhere.</string>
     <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://rampakmayesha95.github.io\"}}]</string>
+    <string name="widget_about">Your next reminders, a button to talk, and the focus timer</string>
+    <style name="Gate" parent="@android:style/Theme.Translucent.NoTitleBar"><item name="android:windowAnimationStyle">@null</item></style>
     <style name="App" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#080E13</item>
         <item name="android:colorAccent">#8ADCFF</item>
