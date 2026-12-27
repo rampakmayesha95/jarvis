@@ -75,6 +75,7 @@ final class Mind {
             .put(tool("search", "Show search results on the screen. You won't see them", "where|STRING|Where to look|web,youtube,maps", "query|STRING|What to look for"))
             .put(tool("music", "Control what is playing", "action|STRING|What to do|play,pause,next,previous"))
             .put(tool("open_jarvis", "Open a page of their Jarvis hub, which holds tasks, projects, internships and Spectrum coursework", "page|STRING|The page|today,projects,internships,ask,spectrum,files,learn"))
+            .put(tool("move_screen", "Scroll what is on the screen, go back, or go to the home screen", "action|STRING|What to do|scroll_down,scroll_up,back,home"))
             .put(tool("listen_for", "Change the language you listen for, when they ask to speak the other one. Your ears handle one main language at a time", "language|STRING|The language|english,indonesian"))
             .put(tool("remember", "Save a lasting fact", "fact|STRING|One short sentence"))
             .put(tool("forget", "Delete saved facts", "about|STRING|Words from the fact"));

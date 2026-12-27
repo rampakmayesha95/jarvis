@@ -13,6 +13,7 @@ import java.util.List;
 /** The eyes and hands. It looks at the screen only when you ask, and keeps nothing. */
 public class Hands extends AccessibilityService {
     static Hands on;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
 
     @Override protected void onServiceConnected() { on = this; }
     @Override public void onAccessibilityEvent(AccessibilityEvent e) { }
@@ -21,7 +22,8 @@ public class Hands extends AccessibilityService {
     @Override public void onDestroy() { on = null; super.onDestroy(); }
 
     /** The app in front, or null when it is one Jarvis must stay out of. */
-    AccessibilityNodeInfo screen() { AccessibilityNodeInfo r = getRootInActiveWindow(); return r == null || Command.offLimits(r.getPackageName()) ? null : r; }
+    AccessibilityNodeInfo root() { return getRootInActiveWindow(); }
+    AccessibilityNodeInfo screen() { AccessibilityNodeInfo r = root(); return r == null || Command.offLimits(r.getPackageName()) ? null : r; }
 
     String app() { AccessibilityNodeInfo r = screen(); return r == null ? "" : String.valueOf(r.getPackageName()); }
 
@@ -78,8 +80,59 @@ public class Hands extends AccessibilityService {
         return dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null);
     }
 
-    boolean scroll(boolean down) {
-        for (AccessibilityNodeInfo n : all()) if (n.isScrollable() && n.performAction(down ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) return true;
-        return false;
+    interface Done { void done(boolean ok); }
+
+    /** Lists that can go up and down, biggest first. Sideways rows are left out. */
+    private List<AccessibilityNodeInfo> lists() {
+        List<AccessibilityNodeInfo> l = new ArrayList<>();
+        for (AccessibilityNodeInfo n : all()) {
+            if (!n.isScrollable()) continue;
+            List<AccessibilityNodeInfo.AccessibilityAction> a = n.getActionList();
+            boolean side = a.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT) || a.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT);
+            boolean tall = a.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP) || a.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN);
+            Rect r = box(n);
+            boolean strip = r.width() > 2.5 * r.height() && r.height() < 200 * getResources().getDisplayMetrics().density; // a row of categories or filters
+            if (!strip && (!side || tall)) l.add(n);
+        }
+        l.sort((x, y) -> Long.compare(area(y), area(x)));
+        return l.size() > 4 ? l.subList(0, 4) : l;
     }
+    private static Rect box(AccessibilityNodeInfo n) { Rect r = new Rect(); n.getBoundsInScreen(r); return r; }
+    private static long area(AccessibilityNodeInfo n) { Rect r = box(n); return (long) Math.max(0, r.width()) * Math.max(0, r.height()); }
+
+    /** Where everything inside a list is right now, to tell whether it really moved. */
+    private static String places(AccessibilityNodeInfo list) {
+        list.refresh();
+        List<AccessibilityNodeInfo> l = new ArrayList<>(); walk(list, l, 0);
+        StringBuilder b = new StringBuilder();
+        for (int i = 1; i < l.size() && i < 200; i++) b.append(box(l.get(i)).top).append(' ').append(label(l.get(i)).replaceAll("\\d+", "")).append('\n');
+        return b.toString();
+    }
+
+    /** Scrolls the biggest list, checks that it moved, then tries a finger swipe, then the next list. floor is the top of the Jarvis pop-up. */
+    void scroll(boolean down, int floor, Done d) { List<AccessibilityNodeInfo> l = lists(); if (l.isEmpty()) d.done(false); else scroll(l, 0, down, floor, d); }
+
+    private void scroll(List<AccessibilityNodeInfo> l, int i, boolean down, int floor, Done d) {
+        if (i >= l.size() || screen() == null) { d.done(false); return; }
+        AccessibilityNodeInfo n = l.get(i);
+        String before = places(n);
+        boolean took = n.performAction(down ? AccessibilityNodeInfo.ACTION_SCROLL_FORWARD : AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+        ui.postDelayed(() -> {
+            if (took && !places(n).equals(before)) { d.done(true); return; }
+            if (!swipe(box(n), down, floor)) { scroll(l, i + 1, down, floor, d); return; }
+            ui.postDelayed(() -> { if (!places(n).equals(before)) d.done(true); else scroll(l, i + 1, down, floor, d); }, 900);
+        }, took ? 600 : 0);
+    }
+
+    /** A finger swipe that stays inside the list and above the pop-up. */
+    private boolean swipe(Rect r, boolean down, int floor) {
+        r.bottom = Math.min(r.bottom, floor);
+        if (r.height() < 160 || r.width() < 40 || r.left < 0 || r.top < 0) return false;
+        float x = r.exactCenterX(), low = r.top + r.height() * .8f, high = r.top + r.height() * .25f;
+        Path p = new Path();
+        p.moveTo(x, down ? low : high); p.lineTo(x, down ? high : low);
+        return drag(p);
+    }
+
+    boolean drag(Path p) { return dispatchGesture(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 350)).build(), null, null); }
 }

@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 
 /** Turns what you said into one simple action. This test version uses fixed phrases and no AI. */
 final class Command {
-    enum Kind { CALL, VIDEO, OPEN, TAP, READ, BACK, HOME, DOWN, UP, STOP, HELP, UNKNOWN }
+    enum Kind { CALL, VIDEO, OPEN, TAP, READ, MORE, BACK, HOME, DOWN, UP, STOP, HELP, UNKNOWN }
     static final String THIS = "\u0000this";
     private static final Pattern CALL = Pattern.compile("^(?:open whats ?app and )?(video call|voice call|call|ring|phone|telepon|telpon|telfon|hubungi)\\s+(.+?)(?:\\s+(?:on|in|using|with|through|via|di|lewat|pakai|pake) (?:whats ?app|wa))?$");
     private static final Pattern OPEN = Pattern.compile("^(?:open|launch|start|go to|buka)\\s+(?:the |my )?(.+?)(?: app)?$"), TAP = Pattern.compile("^(?:tap|press|click|touch|pencet|tekan|klik)(?: on)?\\s+(?:the )?(.+?)(?: button)?$");
@@ -30,9 +30,11 @@ final class Command {
         if (s.matches("(ok |okay )?W( it| that| for| for now)?( W)?( jarvis)?".replace("W", "(stop|cancel|never ?mind|nothing|no thanks|go away|that'?s all|that is all|that'?s it|i'?m done|bye|goodbye|thanks|thank you|makasih|terima ?kasih|sudah|udah|cukup|berhenti|batal|(ng)?gak? jadi|tidak jadi)"))) return new Command(Kind.STOP, "");
         if (s.matches("(go )?back|kembali")) return new Command(Kind.BACK, "");
         if (s.matches("(go )?(to )?(the )?home( screen)?")) return new Command(Kind.HOME, "");
-        if (s.matches("scroll( down)?|(go )?down|page down|(scroll |geser )?ke bawah")) return new Command(Kind.DOWN, "");
-        if (s.matches("scroll up|(go )?up|page up|(scroll |geser )?ke atas")) return new Command(Kind.UP, "");
+        if (s.matches("(scroll|swipe|keep scrolling|keep going)( it| this| the (page|screen|list))?( down)?( more| again| a (bit|little)( more)?| further)?( down)?|(go )?down|page down|(scroll |geser )?ke bawah")) return new Command(Kind.DOWN, "");
+        if (s.matches("(scroll|swipe)( it| this| the (page|screen|list))?( back)? up( more| again| a (bit|little)( more)?| further)?|(go )?up|page up|(scroll |geser )?ke atas")) return new Command(Kind.UP, "");
         if (s.matches("(what('s| is| do you see)|read|look at)( on)? ?(my|the|this)? ?screen|what do you see|what is this|what's this|(ada )?apa( yang ada)? di layar( ?ku| saya| aku| ini)?|baca layar( ?ku| saya| ini)?")) return new Command(Kind.READ, "");
+        if (s.matches("(what|give me|tell me|show me)?( more| the| some| all the)* ?details( (of|on|about) (my|the|this) screen)?|describe (my|the|this) screen|read (everything|it all)( on (my|the) screen)?|what else is on (my|the) screen")) return new Command(Kind.MORE, "");
+        if (s.matches("(tell me )?more|what else|(which|what)( video| page| one)( is (it|this|that))?|yang mana|apa lagi|detailnya( apa)?")) return new Command(Kind.MORE, s);
         if (s.matches("(help|what can you do|what do you do)")) return new Command(Kind.HELP, "");
         if ((m = CALL.matcher(s)).matches()) {
             String who = m.group(2).trim();

@@ -157,6 +157,15 @@ public class TalkTest {
         assertEquals("id-ID", ear().getLastRecognizerIntent().getStringExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE));
     }
 
+    @Test public void describesTheScreenInOneBreath() {
+        java.util.List<String> yt = java.util.Arrays.asList("Video player", "2 minutes 26 seconds of 49 minutes 52 seconds", "BIG CHRISTMAS SPECIAL: OPENING EVERY PRESENT - 1 h", "Go to channel Friends", "Action menu", "FRIENDS PLAY A PARTY GAME - 1 hour, 31 minutes, 31 seconds -", "Go to channel More Friends", "\uD83D\uDD34 RACING GAME LIVE TONIGHT");
+        assertEquals("You're on YouTube, watching a video.", Scene.brief("com.google.android.youtube", "YouTube", yt));
+        assertEquals("I can see BIG CHRISTMAS SPECIAL: OPENING EVERY PRESENT, FRIENDS PLAY A PARTY GAME, and RACING GAME LIVE TONIGHT.", Scene.details(yt));
+        assertEquals("You're on WhatsApp, in a chat.", Scene.brief("com.whatsapp", "WhatsApp", java.util.Arrays.asList("Mum", "Voice call", "secret message")));
+        assertEquals("You're in Notes.", Scene.brief("com.notes", "Notes", java.util.Arrays.asList("my diary")));
+        assertEquals(Command.Kind.READ, Command.parse("What's on my screen?").kind); assertEquals(Command.Kind.MORE, Command.parse("give me the details").kind); assertEquals(Command.Kind.MORE, Command.parse("tell me more").kind); assertEquals(Command.Kind.UNKNOWN, Command.parse("tell me more about black holes").kind);
+    }
+
     @Test public void soundsLikeAMan() {
         int rjs = Voices.score("en-gb-x-rjs-local", "GB", 400, false);
         for (String woman : new String[]{"en-gb-x-gba-local", "en-GB-language", "en-us-x-sfg-local", "en-us-x-tpf-local", "en-GB-SMTf00", "en-us-x-female"}) assertTrue(woman, rjs > Voices.score(woman, "GB", 500, false) && Voices.score("en-us-x-iom-local", "US", 300, false) > Voices.score(woman, "GB", 500, false));

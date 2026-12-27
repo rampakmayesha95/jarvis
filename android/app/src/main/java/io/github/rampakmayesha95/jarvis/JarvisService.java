@@ -56,6 +56,7 @@ public class JarvisService extends Service {
     private volatile Thread ear;
     private SpeechRecognizer speech;
     private TextToSpeech voice;
+    private boolean looked; // true right after describing the screen, so "tell me more" means the screen
     private boolean voiceReady, busy, wakeOn, follow;
     private Mind mind;
     private int queued;
@@ -115,7 +116,7 @@ public class JarvisService extends Service {
     /* ---------- waiting for its name ---------- */
 
     private void rest() {
-        busy = false; pending = null; which = null; follow = false;
+        busy = false; pending = null; which = null; follow = false; looked = false;
         hide();
         if (!wakeOn) { stopSelf(); return; }
         if (ear != null) return;
@@ -248,6 +249,9 @@ public class JarvisService extends Service {
     /** Asks first, then waits for a clear yes. */
     private void ask(String question, Runnable go) { pending = go; say(question, () -> { if (pending != null) hearWords(); }); }
 
+    /** The top edge of the pop-up, so a swipe never lands on it. */
+    private int floor() { if (panel == null || panel.getHeight() == 0) return Integer.MAX_VALUE; int[] at = new int[2]; panel.getLocationOnScreen(at); return at[1] - 8; }
+
     private void act(Command c) {
         if (c.kind == Command.Kind.STOP) { say("Okay.", this::rest); return; }
         if (c.kind == Command.Kind.HELP) { say("I can call someone on WhatsApp, open an app, tap a button, scroll, go back, or tell you what's on the screen.", this::more); return; }
@@ -256,6 +260,7 @@ public class JarvisService extends Service {
         if (c.kind == Command.Kind.OPEN) { open(c.what); return; }
         if (c.kind == Command.Kind.CALL || c.kind == Command.Kind.VIDEO) { call(c.what, c.kind == Command.Kind.VIDEO); return; }
         Hands h = Hands.on;
+        looked = c.kind == Command.Kind.READ || c.kind == Command.Kind.MORE;
         if (h == null) { say(BuildConfig.HANDS ? "Turn on Jarvis hands first, so I can see the screen." : "This version can't see the screen.", this::more); return; }
         switch (c.kind) {
             case BACK: h.performGlobalAction(Hands.GLOBAL_ACTION_BACK); say("Done.", this::more); return;
@@ -264,11 +269,11 @@ public class JarvisService extends Service {
         }
         if (h.screen() == null) { say("I stay out of this app.", this::more); return; }
         switch (c.kind) {
-            case DOWN: case UP: say(h.scroll(c.kind == Command.Kind.DOWN) ? "Done." : "I can't scroll here.", this::more); return;
-            case READ: {
-                List<String> w = h.words(8);
+            case DOWN: case UP: { int mine = turn; boolean down = c.kind == Command.Kind.DOWN; h.scroll(down, floor(), ok -> { Log.add("Scroll: " + (ok ? "worked" : "nothing moved")); if (mine != turn) return; if (ok) more(); else say(down ? "It won't go down any further." : "It won't go up any further.", this::more); }); return; }
+            case READ: case MORE: {
+                List<String> w = h.words(80);
                 Log.add("Could read the screen: " + w.size() + " items");
-                say(w.isEmpty() ? "I can't read anything on this screen." : "You're in " + appName(h.app()) + ". I can see: " + String.join(", ", w) + ".", this::more);
+                say(w.isEmpty() ? "I can't read anything on this screen." : c.kind == Command.Kind.MORE ? Scene.details(w) : Scene.brief(h.app(), appName(h.app()), w), this::more);
                 return;
             }
             case TAP: {
@@ -358,6 +363,7 @@ public class JarvisService extends Service {
     /** Plain orders that fit an installed app or a contact are done at once. Everything else needs thought. */
     private boolean quick(Command c) {
         switch (c.kind) {
+            case MORE: return Hands.on != null && (looked || c.what.isEmpty());
             case UNKNOWN: case HELP: return false;
             case OPEN: { List<String> n = new ArrayList<>(); for (ResolveInfo a : apps()) n.add(a.loadLabel(getPackageManager()).toString()); return !Command.match(c.what, n).isEmpty(); }
             case CALL: case VIDEO: {
@@ -374,6 +380,7 @@ public class JarvisService extends Service {
     private void more() { follow = true; if (sub != null) sub.setText("Your turn"); hearWords(); }
 
     private void think(String said) {
+        looked = false;
         int mine = ++turn;
         queued = 0; allSaid = false;
         if (core != null) core.mode(CoreView.THINK);
@@ -409,6 +416,11 @@ public class JarvisService extends Service {
 
     /** Tools run on the main thread, while the mind waits for the result. */
     private String onScreen(int mine, String name, JSONObject args) {
+        if (name.equals("move_screen") && args.optString("action").startsWith("scroll")) {
+            java.util.concurrent.CompletableFuture<Boolean> r = new java.util.concurrent.CompletableFuture<>();
+            ui.post(() -> { if (mine != turn || Hands.on == null) r.complete(false); else Hands.on.scroll(args.optString("action").equals("scroll_down"), floor(), r::complete); });
+            try { return r.get(15, TimeUnit.SECONDS) ? "Scrolled." : "Nothing moved. It may be at the end, or Jarvis hands is off."; } catch (Exception e) { return "That failed."; }
+        }
         FutureTask<String> f = new FutureTask<>(() -> mine != turn ? "Stopped" : use(name, args));
         ui.post(f);
         try { return f.get(20, TimeUnit.SECONDS); } catch (Exception e) { Log.add("Tool failed: " + name + " " + e); return "That failed."; }
@@ -416,6 +428,7 @@ public class JarvisService extends Service {
 
     private String use(String name, JSONObject a) {
         Log.add("Doing: " + name);
+        if (name.equals("move_screen")) { if (Hands.on == null) return "Jarvis hands is off. They can turn it on in the Jarvis app."; return Hands.on.performGlobalAction(a.optString("action").equals("home") ? Hands.GLOBAL_ACTION_HOME : Hands.GLOBAL_ACTION_BACK) ? "Done." : "Android refused."; }
         if (name.equals("listen_for")) { boolean id = a.optString("language").equals("indonesian"); Mind.box(this).edit().putString("speak", id ? "id-ID" : "en-US").apply(); return "Now listening for " + (id ? "Indonesian" : "English") + "."; }
         if (name.equals("remember")) return mind.remember(a.optString("fact"));
         if (name.equals("forget")) return mind.forget(a.optString("about"));
