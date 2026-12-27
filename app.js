@@ -353,7 +353,7 @@ const spectrum = makeSpectrum({ feed, h, icon, group, page, openSheet, closeShee
   addTasks: list => S.change(list.map(t => logged('add', 'Tasks', t.id, { id: t.id, 'project id': '', title: t.title, 'due date': t.due, priority: 'Normal', done: 'FALSE' }, `Added task from Spectrum: ${t.title}`))).then(() => toast(`Added ${list.length} task${list.length > 1 ? 's' : ''}`), () => toast('This device could not store the tasks.')),
   toDrive: async (file, kind, work) => { const r = await F.upload(file, kind, work); if (kind) { closeSheet(true); location.hash = `#${kind === 'document' ? 'doc' : 'sheet'}/${r.id}`; } } });
 // Every page, and the ones you chose for the bottom bar. More always stays, so nothing can get lost.
-const VERSION = 17; // the same number as in sw.js
+const VERSION = 18; // the same number as in sw.js
 const PAGES = [['today', 'Today', 'today', 'What is due'], ['projects', 'Projects', 'projects', 'Tasks and notes'], ['internships', 'Jobs', 'work', 'Your internship list'], ['ask', 'Ask', 'chat', 'Free AI chat'], ['spectrum', 'Spectrum', 'cap', 'Courses, deadlines and handing in'], ['files', 'Files', 'grid', 'Write and edit Docs and Sheets'], ['learn', 'Learn', 'learn', 'Short lessons']], MOST = 4;
 const inBar = () => { const l = local.get('bar'), ok = Array.isArray(l) ? [...new Set(l)].filter(k => PAGES.some(p => p[0] === k)).slice(0, MOST) : []; return ok.length ? ok : ['today', 'projects', 'internships', 'ask']; };
 const ordered = () => { const b = inBar(); return [...b.map(k => PAGES.find(p => p[0] === k)), ...PAGES.filter(p => !b.includes(p[0]))]; };
