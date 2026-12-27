@@ -40,6 +40,9 @@ const byDue = (a, b) => (a.kind === 'date' ? a.day * 1440 + (a.min ?? 1439) : 1e
 const dayWord = (day, n) => (day === n.day ? 'today' : day === n.day + 1 ? 'tomorrow' : day > n.day && day < n.day + 7 ? 'on ' + weekday(day) : 'on ' + short(day));
 const when = (d, n) => (d.kind === 'none' ? '' : d.kind === 'unknown' ? d.raw : (d.day === n.day ? (d.min === null ? 'Today' : '') : d.day > n.day && d.day <= n.day + 6 ? weekday(d.day).slice(0, 3) : short(d.day)) + (d.min === null ? '' : ' ' + clock(d.min))).trim();
 
+const paint = () => { document.documentElement.dataset.color = local.get('color') || 'green'; }; paint();
+const colours = () => { const e = h('div', { class: 'colours', role: 'radiogroup', 'aria-label': 'Colour' }, [['green', 'Green'], ['blue', 'Blue'], ['plum', 'Plum'], ['clay', 'Clay'], ['mono', 'Black']].map(([k, t]) => h('button', { type: 'button', role: 'radio', 'data-color': k, 'aria-checked': String(k === (local.get('color') || 'green')), onclick: () => { local.set('color', k); paint(); e.replaceWith(colours()); } }, h('i'), t))); return e; };
+
 /* ---------- saving ---------- */
 const logged = (kind, tab, key, set, text) => ({ kind, tab, key, set, text });
 function tick(t) {
@@ -168,12 +171,12 @@ function conflict(op) {
 }
 function account() {
   const waiting = state.ops.length;
-  openSheet('Jarvis', [h('p', {}, statusText()[1]), h('p', {}, waiting ? `${waiting} change${waiting > 1 ? 's' : ''} waiting to be saved.` : 'Everything on this device is saved.'),
+  openSheet('Jarvis', [h('p', {}, statusText()[1]), h('p', {}, waiting ? `${waiting} change${waiting > 1 ? 's' : ''} waiting to be saved.` : 'Everything on this device is saved.'), h('h2', {}, 'Colour'), colours(),
     h('button', { class: 'btn main', onclick: () => { closeSheet(true); refresh(); } }, 'Refresh'), h('button', { class: 'btn quiet', onclick: () => g.signIn(true) }, 'Pick Sheets again'),
     h('button', { class: 'btn quiet', onclick: async () => {
       const n = state.ops.length + Object.keys(localStorage).filter(k => /^jarvis-(doc|cell|note)-/.test(k)).length;
       if (!confirm(n ? `${n} change${n > 1 ? 's are' : ' is'} not saved yet. Sign out and lose ${n > 1 ? 'them' : 'it'}?` : `Sign out and clear the copy on this device?${chat.count ? ' Your AI chats on this device will be deleted too.' : ''} Your Sheets are not affected.`)) return;
-      closeSheet(true); chat.reset(); spectrum.reset(); files.reset(); await S.clear(); Object.keys(localStorage).filter(k => k.startsWith('jarvis-')).forEach(k => localStorage.removeItem(k)); chat.reset(); render(); toast('Signed out. The copy on this device is gone.');
+      closeSheet(true); chat.reset(); spectrum.reset(); files.reset(); await S.clear(); Object.keys(localStorage).filter(k => k.startsWith('jarvis-')).forEach(k => localStorage.removeItem(k)); chat.reset(); paint(); render(); toast('Signed out. The copy on this device is gone.');
     } }, 'Sign out')]);
 }
 
@@ -332,7 +335,7 @@ const files = F.makeFiles({ h, icon, page, group, openSheet, closeSheet, toast, 
 const spectrum = makeSpectrum({ h, icon, group, page, openSheet, closeSheet, toast, bismillah, redraw: () => render(), ask: (s, words) => chat.about(s, words), hasTask: id => S.view('Tasks').some(t => t.key === id), myFiles: F.list, exportFile: F.asPdf,
   addTasks: list => S.change(list.map(t => logged('add', 'Tasks', t.id, { id: t.id, 'project id': '', title: t.title, 'due date': t.due, priority: 'Normal', done: 'FALSE' }, `Added task from Spectrum: ${t.title}`))).then(() => toast(`Added ${list.length} task${list.length > 1 ? 's' : ''}`), () => toast('This device could not store the tasks.')),
   toDrive: async (file, kind) => { const r = await F.upload(file, kind); if (kind) { closeSheet(true); location.hash = `#${kind === 'document' ? 'doc' : 'sheet'}/${r.id}`; } } });
-const morePage = () => page('More', null, h('div', { class: 'starts' }, [['spectrum', 'Spectrum', 'cap'], ['files', 'Docs and Sheets', 'grid'], ['learn', 'Learn', 'learn']].map(([k, t, i], n) => h('a', { class: 'tile ' + (n ? 'glass' : 'next'), href: '#' + k, id: 'more-' + k }, icon(i), h('b', {}, t)))));
+const morePage = () => page('More', null, h('div', { class: 'starts' }, [['spectrum', 'Spectrum', 'cap'], ['files', 'Docs and Sheets', 'grid'], ['learn', 'Learn', 'learn']].map(([k, t, i], n) => h('a', { class: 'tile ' + (n ? 'glass' : 'next'), href: '#' + k, id: 'more-' + k }, icon(i), h('b', {}, t)))), h('section', {}, h('h2', {}, 'Colour'), colours()));
 
 let lastView = '';
 function render() {
