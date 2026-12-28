@@ -272,6 +272,13 @@ final class Command {
     static boolean shown(String s) { return plain(s).matches("(?:.* )?(?:(?:the |that |this |a )?(?:videos?|clip|one|thing|picture|thumbnail|song|post) (?:with|where|that|about|of|in|on|by|yang|next|below|above)|(?:first|second|third|fourth|last|top|bottom|left|right|middle|next) (?:video|one|clip|song|post|result)|video (?:pertama|kedua|terakhir|itu|ini|yang))(?: .*)?"); }
     static boolean yes(String said) { return clean(said).matches("(yes|yeah|yep|yup|ya|sure|ok|okay|correct|right|go|do it|go ahead|confirm|call|iya|yoi|oke|okey|boleh|lanjut|betul|benar|silakan)( .*)?") && !no(said); }
     static boolean no(String said) { return clean(said).matches("(.* )?(no|nope|don't|do not|stop|cancel|wrong|wait|never ?mind|tidak|tak|(e?ng)?gak?|ndak|jangan|batal|bukan|salah|tunggu|berhenti)( .*)?"); }
+    private static final Pattern UPSET = Pattern.compile("(no|nope|wrong|not (that|this|him|her|what)|i said|i meant|i mean|that s (not|wrong)|that is (not|wrong)|try again|do it (again|properly)|you (didn t|did not|got it wrong)|still|actually|bukan|salah|maksudku|coba lagi)( .*)?|.*( instead| wrong| not what i (said|asked|meant)( .*)?)");
+    /** Whether you are putting it right: you say it is wrong, or say nearly the same thing again. */
+    static boolean unhappy(String said, String before) {
+        String s = plain(said); if (UPSET.matcher(s).matches()) return true;
+        java.util.List<String> a = new ArrayList<>(java.util.Arrays.asList(s.split(" "))), b = java.util.Arrays.asList(plain(before).split(" ")); int same = 0; for (String w : a) if (b.contains(w)) same++;
+        return a.size() > 2 && same * 10 >= Math.max(a.size(), b.size()) * 7;
+    }
     private static final java.util.Set<String> SMALL = new java.util.HashSet<>(java.util.Arrays.asList(("yes yeah yep yup ya sure ok okay correct right go do it ahead confirm call send that this is s please him her them the a one jarvis boss thanks thank you i said no nope don t dont not stop cancel wrong wait never mind nevermind um uh hmm eh oh and to now just want tell text message tap press "
             + "iya yoi oke okey boleh lanjut betul benar silakan tidak tak engga enggak ngga nggak ga gak ndak jangan batal bukan salah tunggu berhenti kirim aja dong deh sih itu ini dia nya yang ke sekarang makasih").split(" ")));
     private static final Pattern LEAD = Pattern.compile("(?i)^(?:(?:no|nope|yes|yeah|yep|sure|ok|okay|wait|stop|cancel|actually|sorry|um|uh|oh|but|not (?:to )?(?:him|her|them|that|this|it|that one|this one)|wrong (?:person|one|chat)|tidak|enggak|nggak|gak|bukan(?: (?:dia|itu|yang itu))?|jangan|salah|eh|tapi)\\b[,.! ]*)+");

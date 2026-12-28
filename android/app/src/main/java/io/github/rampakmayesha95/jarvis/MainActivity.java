@@ -287,7 +287,7 @@ public class MainActivity extends Activity {
         p.addView(set(Look.text(this, 15, Look.INK), !here ? "Give Jarvis a brain on this tablet" : on ? "It thinks on this tablet" : "Its own brain is off"));
         TextView now = Look.text(this, 13, Look.SOFT); now.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); p.addView(now);
         if (here) {
-            now.setText(Local.trouble.isEmpty() ? "Free, no daily limit, and what you say stays here. It does the everyday things, and it can find things on the screen when Gemini's free messages run out." : Local.trouble);
+            now.setText(Local.trouble.isEmpty() ? "The backup, for when there is no internet or Gemini's free messages run out. Gemini is much cleverer, so it goes first. What the backup hears stays on this tablet." : Local.trouble);
             if (on) add(a, "Test its speed", false, () -> { now.setText("Waking it up. The first time it tries both chips of your tablet, which can take a few minutes. If Jarvis closes by itself, open it and tap this again."); speed(now); });
             add(a, on ? "Turn off" : "Turn on", !on, () -> { Local.trouble = ""; box.edit().putBoolean("local", !on).apply(); if (on) new Thread(Local::close).start(); draw(); });
             add(a, "Delete it", false, () -> new AlertDialog.Builder(this).setTitle("Delete its brain?").setMessage("This frees 2.5 GB. You can download it again later.").setPositiveButton("Delete", (d, w) -> { new Thread(() -> { Local.delete(this); runOnUiThread(this::draw); }).start(); }).setNegativeButton("Keep it", null).show());

@@ -77,6 +77,24 @@ public class MindTest {
         assertFalse(String.join("", Mind.FREE).matches(".*(neon|carbon|argon|pro).*"));
     }
 
+    @Test public void aCleverBrainHelpsWhenItGoesWrong() throws Exception {
+        answers.add(part("{\"functionCall\":{\"name\":\"tap\",\"args\":{\"number\":3}}}")); answers.add(text("Sorted.")); say("press it", (n, a) -> "Nothing changed on the screen.");
+        assertTrue(paths.get(0), paths.get(0).contains("gemini-3.5-flash-lite")); assertTrue(paths.get(1), paths.get(1).contains("gemini-3-flash-preview"));
+        for (String[] x : new String[][]{{"play the bald guy video", "play the video with the bald guy", "y"}, {"no the other one", "tap it", "y"}, {"that's not what I asked", "x", "y"}, {"open the second one instead", "open it", "y"}, {"what time is it", "open youtube", ""}, {"scroll down", "scroll down", ""}, {"text rani I'm late", "text farhan hello", ""}}) assertEquals(x[0], !x[2].isEmpty(), Command.unhappy(x[0], x[1]));
+    }
+
+    /** It once added an appointment and then said it came up empty, which invites you to add it twice. */
+    @Test public void aJobThatWorkedIsNeverCalledAFailure() throws Exception {
+        answers.add(part("{\"functionCall\":{\"name\":\"calendar\",\"args\":{\"title\":\"Dentist\"}}}")); for (int i = 0; i < 9; i++) answers.add("");
+        assertTrue(say("add the dentist", (n, a) -> "The calendar is open with it filled in. They need to press save.")); assertEquals("The calendar is open with it filled in. You need to press save.", heard);
+        answers.clear(); answers.add(text("Yes.")); say("is it in", (n, a) -> ""); assertTrue("it remembers doing it", asked.get(asked.size() - 1).contains("The calendar is open with it filled in."));
+    }
+
+    @Test public void aLostConnectionAfterAStepSaysWhatWasDone() throws Exception {
+        answers.add(part("{\"functionCall\":{\"name\":\"calendar\",\"args\":{\"title\":\"Dentist\"}}}")); for (int i = 0; i < 9; i++) answers.add("!503{}");
+        assertTrue(say("add the dentist", (n, a) -> "The calendar is open with it filled in. They need to press save.")); assertTrue(heard, heard.startsWith("The calendar is open with it filled in. You need to press save. Then I had to stop."));
+    }
+
     @Test public void anEmptyAnswerGetsOneMoreTry() throws Exception { answers.add(""); answers.add(text("Here.")); say("hi", (n, a) -> ""); assertEquals("Here.", heard); assertEquals(2, asked.size()); }
 
     @Test public void saysWhenTheKeyIsBad() throws Exception {

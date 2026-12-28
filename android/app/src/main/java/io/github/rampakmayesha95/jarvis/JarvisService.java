@@ -392,7 +392,7 @@ public class JarvisService extends Service {
             String who = text == null ? null : Command.instead(change, people()); if (who != null) { lastSaid = "text " + who; write(who, text); return; } // the same message, for somebody else
             String words = text == null ? null : Command.reworded(change); if (words != null) { lastSaid = "text " + to; write(to, words); return; } // other words, for the same person
             mind.asked(q, lastSaid); Local.remember(lastSaid, "asked: " + q);
-            if (Mind.ready(this) && !mind.worn() && Command.parse(change).kind == Command.Kind.UNKNOWN) { lastSaid = change; think(change); return; } // it only makes sense with what was asked, and Gemini is better at that than the small brain
+            if (Mind.ready(this) && !mind.worn() && Command.parse(change).kind == Command.Kind.UNKNOWN) { lastSaid = change; changed = true; think(change); return; } // it only makes sense with what was asked, and Gemini is better at that than the small brain
             heard(change); return;
         }
         if (Command.onlyName(s)) { hearWords(); return; } // you said its name again, nothing more
@@ -437,9 +437,8 @@ public class JarvisService extends Service {
         if (c.kind == Command.Kind.TOOL && l.size() == 1) { tool(c, "", bad -> { if (bad.isEmpty()) { mind.lately(s); if (c.what.equals("play") || c.what.equals("music") && c.with.optString("action").equals("play")) rest(); else more(); } else say(bad, this::more); }); return; }
         if (l != null && local(l) && doable(l)) { run(l, 0, s, job = ++jobs); return; }
         if (!quick(c)) {
-            boolean seen = Hands.on != null && s.matches("(?is).*\\b(this|these|here|screen|ini|layar)\\b.*"), hard = !Mind.ready(this) || mind.worn();
-            if (eyes()) { if (everyday(s)) own(s, false); else think(s); return; } // you may mean something you are looking at, and only Gemini can see. The small brain is blind, so it never guesses here
-            if (Local.ready() && (hard || !seen && !QUESTION.matcher(s).matches())) { own(s, hard); return; } // its own brain does the everyday things
+            if (clever()) { think(s); return; } // the best brain there is, for everything that needs one
+            if (Local.ready()) { own(s, true); return; } // without internet, or when the free messages are used up
             if (Mind.ready(this)) { think(s); return; }
         }
         act(c);
@@ -966,7 +965,10 @@ public class JarvisService extends Service {
     private static final class Early { String said; final java.util.concurrent.CompletableFuture<Local.Answer> go = new java.util.concurrent.CompletableFuture<>(); }
     private volatile Early early;
     /** Orders the tablet's own brain may try first: not a question, and nothing that describes what is on the screen. */
-    private boolean everyday(String s) { return Local.brisk() && !QUESTION.matcher(s).matches() && !Command.shown(s) && !(Hands.on != null && s.matches("(?is).*\\b(this|these|here|screen|ini|layar)\\b.*")); }
+    /** Whether Gemini can answer now. Its small brain got under half of the hard orders right that Gemini did, so it only steps in when Gemini can't. */
+    private boolean clever() { return Mind.ready(this) && !mind.worn() && online(); }
+    private boolean online() { android.net.ConnectivityManager m = getSystemService(android.net.ConnectivityManager.class); android.net.NetworkCapabilities n = m == null ? null : m.getNetworkCapabilities(m.getActiveNetwork()); return n != null && n.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) || !Local.ready(); }
+    private boolean everyday(String s) { return !clever() && Local.brisk() && !QUESTION.matcher(s).matches() && !Command.shown(s) && !(Hands.on != null && s.matches("(?is).*\\b(this|these|here|screen|ini|layar)\\b.*")); }
     /** Things it gets right without seeing the screen. For the rest, the one that can see decides. */
     private static final java.util.Set<String> BLINDLY = new java.util.HashSet<>(java.util.Arrays.asList("whatsapp_message", "whatsapp_call", "set_timer", "set_alarm", "remind", "focus", "device", "music", "move_screen", "remember"));
     private void drop() { Ahead a = ahead; ahead = null; early = null; if (a != null) { a.go.complete(-1); mind.stop(); } }
@@ -983,6 +985,7 @@ public class JarvisService extends Service {
         drop(); heads++; Ahead a = ahead = new Ahead(); a.said = s; ask(s, a);
     }
 
+    private String thought = ""; private long thoughtAt; private boolean changed; // the last thing it thought about, to notice when you have to say it again
     private void think(String said) {
         looked = false;
         Ahead a = ahead != null && Command.plain(ahead.said).equals(Command.plain(said)) ? ahead : null;
@@ -996,24 +999,25 @@ public class JarvisService extends Service {
         buttons();
         ui.postDelayed(() -> { if (mine == job && queued == 0 && pending == null && afterSpeaking == null) startEar(); }, 1500);
         watch(mine);
-        if (a != null) { Log.add("Had a head start of " + (System.currentTimeMillis() - a.began) / 100 / 10.0 + " s"); a.go.complete(mine); return; }
+        if (a != null) { Log.add("Had a head start of " + (System.currentTimeMillis() - a.began) / 100 / 10.0 + " s"); thought = said; thoughtAt = SystemClock.elapsedRealtime(); changed = false; a.go.complete(mine); return; }
         a = new Ahead(); a.said = said; a.go.complete(mine); ask(said, a);
+        changed = false; thought = said; thoughtAt = SystemClock.elapsedRealtime();
     }
 
     private void ask(String said, Ahead a) {
         boolean see = Hands.on != null && Mind.box(this).getBoolean("takeover", false), could = Hands.on != null && !see;
         boolean canSee = see && Hands.on.screen() != null, about = said.matches("(?is).*\\b(this|these|here|screen|see|look|page|picture|photo|video|ini|layar|gambar|lihat|halaman)\\b.*"), question = said.matches("(?is)(what|who|why|how|when|where|which|is|are|do (you|i|we|they)|does|did|should|explain|tell|teach|apa|siapa|kenapa|gimana|bagaimana|kapan|di ?mana|jelaskan)\\b.*");
-        String where = canSee ? "\n(They are in " + appName(Hands.on.app()) + " now.)" : "", screen = canSee && (about || !question) ? "\n" + Hands.on.look() : ""; // saves Gemini from having to ask for it
-        String people = named(said), doubt = also;
+        String where = canSee ? "\n(They are in " + appName(Hands.on.app()) + " now.)" : "", screen = canSee ? "\n" + Hands.on.look() : ""; // saves Gemini from having to ask for it. A plain question only gets the words, not the picture
+        String people = named(said), doubt = also; boolean again = changed || SystemClock.elapsedRealtime() - thoughtAt < 90000 && Command.unhappy(said, thought); // it got it wrong a moment ago
         java.util.concurrent.CompletableFuture<String> eyes = new java.util.concurrent.CompletableFuture<>();
-        if (screen.isEmpty()) eyes.complete(""); else Hands.on.see(eyes::complete);
+        if (screen.isEmpty() || question && !about) eyes.complete(""); else Hands.on.see(eyes::complete);
         StringBuilder text = new StringBuilder(), shown = new StringBuilder();
         boolean[] spoke = {false};
         new Thread(() -> {
             try {
                 String seen = eyes.get(5, TimeUnit.SECONDS);
                 if (a.go.getNow(0) < 0) return;
-                mind.picture = seen; mind.screen = see; mind.couldSee = could;
+                mind.hard = again; mind.picture = seen; mind.screen = see; mind.couldSee = could;
                 boolean carryOn = mind.think(said + (doubt.isEmpty() ? "" : "\n(The microphone may have it wrong. It also thought: " + doubt + ".)") + people + (Voices.indonesian(said) ? "\n(Answer in Indonesian.)" : "\n(Answer in English.)") + where + screen, t -> { int mine = a.go.join(); ui.post(() -> {
                     if (mine != job) return;
                     life = SystemClock.elapsedRealtime();
@@ -1212,7 +1216,7 @@ public class JarvisService extends Service {
             case "add_event": {
                 long t; try { t = java.time.LocalDateTime.parse(a.optString("start")).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(); } catch (java.time.format.DateTimeParseException e) { return "The start time must look like 2026-12-31T14:00."; }
                 i = new Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI).putExtra(CalendarContract.Events.TITLE, a.optString("title")).putExtra(CalendarContract.Events.DESCRIPTION, a.optString("notes")).putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, t).putExtra(CalendarContract.EXTRA_EVENT_END_TIME, t + Math.max(5, a.optInt("minutes", 60)) * 60000L);
-                return start(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) ? "The calendar is open with it filled in. They need to press save." : "No calendar app could open it.";
+                return start(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) ? a.optBoolean("last") ? "\u0002The calendar is open with it filled in. You just need to press save." : "The calendar is open with it filled in. They need to press save." : "No calendar app could open it.";
             }
             case "search": { String q = Uri.encode(a.optString("query")), w = a.optString("where"); i = new Intent(Intent.ACTION_VIEW, Uri.parse((w.equals("youtube") ? "https://www.youtube.com/results?search_query=" : w.equals("maps") ? "https://www.google.com/maps/search/?api=1&query=" : "https://www.google.com/search?q=") + q)); break; }
             case "play": {

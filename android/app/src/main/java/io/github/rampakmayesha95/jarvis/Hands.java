@@ -412,6 +412,7 @@ public class Hands extends AccessibilityService {
     /** The screen as a short numbered list. Passwords are never in it. */
     String look() {
         AccessibilityNodeInfo r = screen();
+        lookedAt = r == null ? "" : content();
         seen = new ArrayList<>(); seenApp = app(); marks = new ArrayList<>(); List<int[]> big = new ArrayList<>();
         if (r == null) return "SCREEN: not allowed in this app. Stay out of it and say so.";
         StringBuilder b = new StringBuilder("SCREEN of " + seenApp + "\n");
@@ -448,8 +449,14 @@ public class Hands extends AccessibilityService {
     /** Waits until the screen stops changing, so the next step sees the finished page. */
     void settle(Runnable then) { settle("", 0, then); }
     private void settle(String before, int tries, Runnable then) {
-        ui.postDelayed(() -> { String now = shape(); if (tries >= 7 || tries > 0 && now.equals(before)) then.run(); else settle(now, tries + 1, then); }, 220);
+        ui.postDelayed(() -> {
+            String now = shape(); boolean old = !lookedAt.isEmpty() && tries < 5 && lookedAt.equals(content()); // exactly what it saw before the step, so the app is probably still busy with it
+            if (old) fresh();
+            if (tries >= 7 || tries > 0 && now.equals(before) && !old) then.run(); else settle(now, tries + 1, then);
+        }, 220);
     }
+    private String lookedAt = ""; // everything on the screen at the last look
+    private String content() { StringBuilder b = new StringBuilder(shape()); for (AccessibilityNodeInfo n : all()) b.append(n.getText()).append(n.getContentDescription()).append(n.isChecked()).append(n.isSelected()).append(';'); return b.toString(); }
     private String shape() { List<AccessibilityNodeInfo> l = all(); StringBuilder b = new StringBuilder(app()).append(l.size()); for (int i = 0; i < l.size() && i < 60; i++) b.append(box(l.get(i)).toShortString()); return b.toString(); }
 
     /* ---------- real eyes: a picture of the screen ---------- */

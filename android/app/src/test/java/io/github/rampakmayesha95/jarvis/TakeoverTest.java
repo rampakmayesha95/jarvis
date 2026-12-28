@@ -47,6 +47,7 @@ public class TakeoverTest {
     }
 
     @Before public void start() throws Exception {
+        internet(true);
         shadowOf(app).grantPermissions(android.Manifest.permission.RECORD_AUDIO, android.Manifest.permission.READ_CONTACTS);
         ShadowSettings.setCanDrawOverlays(true);
         Robolectric.setupContentProvider(TalkTest.People.class, "com.android.contacts");
@@ -169,14 +170,29 @@ public class TakeoverTest {
         } finally { Local.stand = null; }
     }
 
-    /** The balance: the tablet's brain does everyday things without using a Gemini message, but what you see is for the one that can see. */
-    @Test public void everydayThingsDontUseUpGemini() throws Exception {
-        Mind.box(app).edit().putBoolean("takeover", true).commit(); String[] now = {"device", "{\"action\":\"volume_down\"}"};
-        Local.stand = x -> { Local.Answer a = new Local.Answer(); a.tool = now[0]; try { a.args = new org.json.JSONObject(now[1]); } catch (org.json.JSONException e) { throw new IllegalStateException(e); } return a; };
+    private void internet(boolean on) { android.net.ConnectivityManager m = app.getSystemService(android.net.ConnectivityManager.class); android.net.NetworkCapabilities n = org.robolectric.shadows.ShadowNetworkCapabilities.newInstance(); if (on) shadowOf(n).addCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET); shadowOf(m).setNetworkCapabilities(m.getActiveNetwork(), n); }
+    /** An app that reacts late must not make it look at the old screen. */
+    @Test public void waitsUntilTheScreenReallyChanged() throws Exception {
+        AccessibilityNodeInfo late = node(h.root, "waiting", "", 1200, 700, 1500, 760, false); h.look(); boolean[] done = {false}; h.settle(() -> done[0] = true);
+        pass(660); assertFalse("the app has not reacted yet", done[0]); late.setText("ready"); pass(500); assertTrue(done[0]);
+        h.look(); done[0] = false; h.settle(() -> done[0] = true); pass(1600); assertTrue("it never waits long for something that doesn't change", done[0]);
+    }
+
+    /** One trip to Gemini, and you hear what is left for you to do. */
+    @Test public void aCalendarOrderTakesOneTrip() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); answers.add(call("add_event", "\"title\":\"Dentist\",\"start\":\"2027-01-05T15:00\",\"last\":true"));
+        hear("put a dentist appointment on 5 January at 3 pm"); until(() -> said("You just need to press save")); assertEquals(1, asked.size());
+    }
+
+    /** The cleverest brain goes first. The small one only steps in when Gemini can't answer. */
+    @Test public void theCleverBrainGoesFirst() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); int[] small = {0};
+        Local.stand = x -> { small[0]++; Local.Answer a = new Local.Answer(); a.tool = "device"; try { a.args = new org.json.JSONObject("{\"action\":\"volume_down\"}"); } catch (org.json.JSONException e) { throw new IllegalStateException(e); } return a; };
         try {
-            hear("my neighbours are going to complain about that noise"); until(() -> Log.all().contains("Tablet: volume_down")); assertTrue(asked.isEmpty());
-            c.get().cancel(); pass(300); now[0] = "play"; now[1] = "{\"query\":\"football\"}"; answers.add(call("tap", "\"number\":" + number("Communities"))); answers.add(part("{\"text\":\"Done.\"}"));
-            hear("put on that football thing"); until(() -> asked.size() > 0); assertTrue("Gemini looks before anything is played", asked.get(0).contains("SCREEN of"));
+            answers.add(part("{\"text\":\"I hear you.\"}")); hear("my neighbours are going to complain about that noise"); until(() -> said("I hear you")); assertEquals(0, small[0]); assertTrue("it sees the screen straight away", asked.get(0).contains("SCREEN of"));
+            c.get().cancel(); pass(300); answers.clear(); answers.add(part("{\"text\":\"Rani did.\"}")); int k = asked.size(); hear("who wrote to me last"); until(() -> said("Rani did")); assertTrue("also for a question", asked.get(k).contains("SCREEN of"));
+            c.get().cancel(); pass(300); internet(false); int n = asked.size();
+            hear("the noise is bothering everyone around me"); until(() -> Log.all().contains("Tablet: volume_down")); assertEquals("no internet, so no waiting for Gemini", n, asked.size()); assertTrue(small[0] > 0);
         } finally { Local.stand = null; }
     }
 

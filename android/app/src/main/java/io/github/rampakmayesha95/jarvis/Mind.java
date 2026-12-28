@@ -20,15 +20,20 @@ import org.json.JSONObject;
 
 /** The thinking part. It talks to Google's free Gemini models with your own key, and nothing else. */
 final class Mind {
-    /** Only models Google lists as free. Others are never called. */
-    static final String[] FREE = {"gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-4-hydrogen"};
+    /** Only models that work on Google's free plan, in the order they are asked. Others are never called. */
+    static final String[] FREE = {"gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3-flash-preview", "gemini-robotics-er-2-preview", "gemini-4-hydrogen"};
+    /** These are cleverer, but Google gives only 20 free messages a day for each. So they are kept for when something goes wrong. */
+    private static final java.util.Set<String> CLEVER = new java.util.HashSet<>(java.util.Arrays.asList("gemini-3-flash-preview", "gemini-robotics-er-2-preview"));
+    /** This job needs the cleverer ones: you had to say it again, or a step failed. */
+    volatile boolean hard;
+    private static final java.util.regex.Pattern FAILED = java.util.regex.Pattern.compile("(?s)^(Nothing |That |You already did|I couldn't|There is no|It didn't|Stop\\. |The chat is open, but|Not |Android refused|Could not|No ).*");
     static String site = "https://generativelanguage.googleapis.com/v1beta/";
     private static final int KEEP = 24, FACTS = 60;
 
     interface Ear { void piece(String text); }
     /** Does one action and says how it went. An empty answer means the conversation ends here. */
     interface Tools { String use(String name, JSONObject args); }
-    static final class Problem extends Exception { final int code; boolean today; Problem(int code, String m) { super(m); this.code = code; } }
+    static final class Problem extends Exception { final int code; boolean today, empty; Problem(int code, String m) { super(m); this.code = code; } }
 
     private final SharedPreferences box;
     private final List<JSONObject> talk = new ArrayList<>();
@@ -142,6 +147,7 @@ final class Mind {
         while (talk.size() > KEEP) { talk.remove(0); while (!talk.isEmpty() && !plainUser(talk.get(0))) talk.remove(0); }
         int from = talk.size(); List<String> back; synchronized (lately) { back = new ArrayList<>(lately); }
         blind = false;
+        int steps = 0; String went = ""; // how the last step went, in words you can hear
         boolean nudged = false; // silence gets one more push
         JSONArray ask = new JSONArray().put(new JSONObject().put("text", caughtUp() + said));
         String seen = picture; picture = "";
@@ -151,6 +157,7 @@ final class Mind {
             for (int round = 0; round < (screen ? 30 : 6); round++) {
                 JSONArray parts;
                 try { parts = ask(ear); } catch (Problem p) {
+                    if ((p.code != 400 || blind || !new JSONArray(talk).toString().contains("inlineData")) && !went.isEmpty() && !stopped) { String t = p.empty ? went : went + " Then I had to stop. " + p.getMessage(); Log.add("Gemini stopped after a step: " + p.getMessage()); ear.piece(t); talk.add(turn("model", new JSONArray().put(new JSONObject().put("text", t)))); forgetScreens(); return true; } // forgetting it would make it do the same thing twice
                     if (p.code != 400 || blind || !new JSONArray(talk).toString().contains("inlineData")) throw p;
                     blind = true; Log.add("Google refused the picture, so I went on without it"); forgetPictures(); parts = ask(ear);
                 }
@@ -166,10 +173,12 @@ final class Mind {
                     String r = stopped ? "Stopped" : tools.use(f.getString("name"), f.optJSONObject("args") == null ? new JSONObject() : f.getJSONObject("args"));
                     if (r.startsWith("\u0002")) { tell = r.substring(1); r = "Done. Then you asked them: " + tell; }
                     finished &= f.optJSONObject("args") != null && f.getJSONObject("args").optBoolean("last") && WORKED.matcher(r).find();
+                    went = r.length() < 140 && !r.contains("\n") && !r.contains("SCREEN") && !r.equals("Stopped") ? r.replace("They need", "You need") : WORKED.matcher(r).find() ? "That last step worked." : "";
                     if (r.isEmpty()) { end = true; r = "Handed over to the tablet, which asks for a yes."; }
                     JSONObject a = new JSONObject().put("name", f.getString("name")).put("response", new JSONObject().put("result", r));
                     String now = picture; picture = "";
                     if (!now.isEmpty() && !blind) shown = now;
+                    if (!hard && (++steps > 5 || FAILED.matcher(r).matches())) { hard = true; Log.add("This one is harder, so a cleverer brain helps"); }
                     if (f.has("id")) a.put("id", f.get("id"));
                     done.put(new JSONObject().put("functionResponse", a));
                 }
@@ -210,6 +219,7 @@ final class Mind {
     private JSONArray ask(Ear ear) throws Problem, JSONException {
         if (stopped) throw new Problem(0, "Stopped");
         List<String> order = new ArrayList<>(java.util.Arrays.asList(FREE));
+        if (hard) order.sort(java.util.Comparator.comparing(m -> !CLEVER.contains(m)));
         order.sort(java.util.Comparator.comparing(m -> tired.getOrDefault(m, 0L) > System.currentTimeMillis())); // rested ones first
         String body0 = new JSONArray(talk).toString(); // a fixed copy, so no runner sees later changes
         java.util.concurrent.LinkedBlockingQueue<Object[]> news = new java.util.concurrent.LinkedBlockingQueue<>();
@@ -279,7 +289,7 @@ final class Mind {
                 }
             }
             whole = true;
-            if (parts.length() == 0) throw new Problem(0, end.isEmpty() || end.equals("STOP") ? "I came up empty. Try again." : "I can't help with that one.");
+            if (parts.length() == 0) { Problem p = new Problem(0, end.isEmpty() || end.equals("STOP") ? "I came up empty. Try again." : "I can't help with that one."); p.empty = end.isEmpty() || end.equals("STOP"); throw p; }
             return parts;
         } catch (IOException e) { throw new Problem(0, stopped ? "Stopped" : "I can't reach my brain. Check the internet."); } finally { if (c != null) open.remove(c); lines.remove(me); if (c != null && !whole) c.disconnect(); } // a finished answer leaves the line open for the next one
     }
