@@ -249,7 +249,7 @@ public class TakeoverTest {
 
     @Test public void aRiskySpotNeedsAYes() throws Exception {
         Mind.box(app).edit().putBoolean("takeover", true).commit(); answers.add(call("tap_spot", "\"x\":957,\"y\":930,\"what\":\"a green arrow\"")); answers.add(part("{\"text\":\"Left it.\"}"));
-        c.get().heard("reply for me with that one"); until(() -> Log.all().contains("Tap a green arrow. Okay?")); assertTrue("Android knows it is the Send button", h.pokes.isEmpty()); c.get().answer(false); until(() -> Log.all().contains("Left it.")); assertTrue(h.pokes.isEmpty());
+        c.get().heard("reply for me with that one"); until(() -> Log.all().contains("Jarvis: Send this?")); assertTrue("Android knows it is the Send button", h.pokes.isEmpty()); c.get().answer(false); until(() -> Log.all().contains("Left it.")); assertTrue(h.pokes.isEmpty());
     }
 
     @Test public void goesOnWithoutPicturesIfGoogleRefusesThem() throws Exception {
@@ -266,7 +266,7 @@ public class TakeoverTest {
         try { c.get().heard("tell me a story"); until(() -> Log.all().contains("Jarvis: Here you go.")); assertTrue(Log.all().contains("Also asking")); } finally { Mind.HEADSTART = was; slowFirst = false; }
     }
 
-    @Test public void sendingNeedsAYes() { hear("send it"); assertTrue(did.isEmpty()); assertTrue(Log.all().contains("Tap Send. Okay?")); hear("yes"); assertEquals(Arrays.asList("tap Send"), did); hear("tap send"); hear("no"); assertTrue(did.isEmpty()); }
+    @Test public void sendingNeedsAYes() { hear("send it"); assertTrue(did.isEmpty()); assertTrue(Log.all(), Log.all().contains("Tap Send. Okay?") || Log.all().contains("Jarvis: Send ")); hear("yes"); assertEquals(Arrays.asList("tap Send"), did); hear("tap send"); hear("no"); assertTrue(did.isEmpty()); }
 
     @Test public void chatIsNotATap() throws Exception { answers.add(part("{\"text\":\"That means up to you.\"}")); did.clear(); c.get().heard("terserah"); until(() -> Log.all().contains("Jarvis: That means up to you.")); assertTrue(did.isEmpty()); }
 
@@ -330,6 +330,48 @@ public class TakeoverTest {
         c.get().answer(true); until(() -> did.contains("tap Send"));
     }
 
+    public static class Namesakes extends TalkTest.People {
+        @Override public android.database.Cursor query(android.net.Uri u, String[] cols, String w, String[] a, String o) {
+            android.database.MatrixCursor c = new android.database.MatrixCursor(cols); if (a != null) return c;
+            String[] n = {"Farhan Kampus", "Farhan Siregar Kampus", "farhan futsal"}; for (int i = 0; i < n.length; i++) c.addRow(new Object[]{(long) i, n[i], "+6012000000" + i}); return c;
+        }
+    }
+    @Test public void whichOneKeepsThePersonAndTheMessage() throws Exception {
+        Robolectric.setupContentProvider(Namesakes.class, "com.android.contacts"); Mind.box(app).edit().putBoolean("takeover", true).commit();
+        AccessibilityNodeInfo top = node(h.root, "Rani Putri", "", 1100, 40, 1500, 90, false); message.setText("an old draft");
+        hear("text farhan hello"); until(() -> said("Which one? Farhan Kampus, Farhan Siregar Kampus, or farhan futsal?")); assertTrue("no Gemini needed", asked.isEmpty());
+        hear("um the siregar one"); until(() -> Log.all().contains("You meant Farhan Siregar Kampus")); assertFalse(did.toString(), did.contains("tap Send"));
+        until(() -> said("WhatsApp shows Rani Putri instead of Farhan Siregar Kampus")); assertFalse(did.contains("tap Send")); assertFalse(Log.all().contains("Jarvis: Send "));
+        StringBuilder sent = new StringBuilder(); for (Intent i; (i = shadowOf(app).getNextStartedActivity()) != null; ) sent.append(i.getDataString()).append('\n'); assertTrue(sent.toString(), sent.toString().contains("60120000001") && sent.toString().contains("hello"));
+        c.get().cancel(); pass(300); // now with a chat of exactly that name in the list: it doesn't ask at all
+        AccessibilityNodeInfo r = node(h.root, "", "", 180, 300, 1010, 440, true); node(r, "farhan", "", 300, 310, 800, 350, false); node(r, "are you coming?", "", 300, 390, 800, 430, false);
+        shadowOf(r).setOnPerformActionListener((x, y) -> { did.add("opened farhan"); top.setText("farhan"); return true; }); Log.clear(); did.clear();
+        hear("text farhan hello"); until(() -> said("Send \u201chello\u201d to farhan?")); assertTrue(did.toString(), did.contains("opened farhan") && did.contains("type hello")); assertFalse(did.contains("tap Send")); assertFalse(Log.all().contains("Which one"));
+        did.clear(); while (shadowOf(app).getNextStartedActivity() != null) { }
+        hear("yes but to the farhan futsal"); until(() -> said("instead of farhan futsal")); StringBuilder second = new StringBuilder(); for (Intent i; (i = shadowOf(app).getNextStartedActivity()) != null; ) second.append(i.getDataString()); assertTrue(second.toString(), second.toString().contains("60120000002?text=hello"));
+        assertFalse(did.toString(), did.contains("tap Send")); c.get().cancel(); pass(300);
+        hear("text farhan hello"); until(() -> c.get().asking()); did.clear(); Log.clear(); hear("no say good morning instead"); until(() -> said("Send \u201cgood morning\u201d to farhan?")); assertFalse(did.toString(), did.contains("tap Send"));
+        answers.clear(); answers.add(part("{\"text\":\"Sure.\"}")); int k = asked.size(); hear("no make it shorter"); until(() -> asked.size() > k); assertTrue(asked.get(k), asked.get(k).contains("good morning") && asked.get(k).contains("make it shorter") && asked.get(k).contains("They didn't say yes")); assertFalse(did.contains("tap Send"));
+        until(() -> said("Sure")); c.get().cancel(); pass(300); hear("text farhan hello"); until(() -> c.get().asking()); c.get().answer(true); until(() -> did.contains("tap Send"));
+    }
+
+    /** What really happened once: a leftover message in one chat was sent there, although another person was named. */
+    @Test public void neverSendsToSomebodyElse() throws Exception {
+        Mind.box(app).edit().putBoolean("takeover", true).commit(); node(h.root, "Rani Putri", "", 1100, 40, 1500, 90, false); message.setText("hello");
+        answers.add(call("whatsapp_message", "\"name\":\"Zed Kareem\",\"text\":\"good evening\"")); answers.add(call("tap", "\"number\":" + number("Send"))); answers.add(part("{\"text\":\"Couldn't find that chat.\"}"));
+        c.get().heard("let zed kareem know I said good evening"); until(() -> asked.size() >= 3);
+        assertTrue(Log.all(), Log.all().contains("This chat is with Rani Putri, not Zed Kareem")); assertFalse(did.toString(), did.contains("tap Send"));
+        c.get().cancel(); pass(300); did.clear(); answers.clear(); hear("send it"); assertTrue(Log.all(), said("Send \u201chello\u201d to Rani Putri?")); assertFalse(did.contains("tap Send"));
+        message.setText("something else"); hear("yes"); assertFalse("the words changed after the question", did.contains("tap Send"));
+    }
+
+    @Test public void theBrainHearsWhatTheTabletAsked() throws Exception {
+        answers.add(part("{\"text\":\"Got it.\"}")); Mind.box(app).edit().putBoolean("takeover", true).commit(); hear("remind me to submit the form"); until(() -> said("When should I remind you?"));
+        c.get().cancel(); pass(300); 
+        Mind m = new Mind(app); m.asked("Which one? A or B?", "text a hello"); answers.clear(); answers.add(part("{\"text\":\"Okay.\"}")); int k = asked.size();
+        new Thread(() -> { try { m.think("the second", x -> { }, (x, y) -> ""); } catch (Exception ignored) { } }).start(); until(() -> asked.size() > k); assertTrue(asked.get(k), asked.get(k).contains("Which one? A or B?") && asked.get(k).contains("text a hello"));
+    }
+
     @Test public void neverWritesInTheWrongChat() throws Exception {
         chats(); AccessibilityNodeInfo other = node(h.root, "", "", 180, 300, 1010, 440, true); node(other, "Football", "", 300, 310, 800, 350, false); node(other, "rani: see you there", "", 300, 390, 800, 430, false);
         c.get().heard("text rani"); until(() -> Log.all().contains("Writing to rani")); assertFalse(did.toString(), did.toString().contains("tap ,") || did.contains("opened bagas")); assertFalse(Log.all().contains("What should I say"));
@@ -386,7 +428,7 @@ public class TakeoverTest {
 
     @Test public void noMeansItIsNotDone() throws Exception {
         Mind.box(app).edit().putBoolean("takeover", true).commit(); answers.add(call("tap", "\"number\":" + number("Send"))); answers.add(part("{\"text\":\"Okay, left it.\"}"));
-        did.clear(); c.get().heard("reply to them for me with that"); until(() -> Log.all().contains("Tap Send. Okay?")); c.get().answer(false); until(() -> Log.all().contains("Okay, left it.")); assertTrue(did.isEmpty());
+        did.clear(); c.get().heard("reply to them for me with that"); until(() -> Log.all().contains("Jarvis: Send this?")); c.get().answer(false); until(() -> Log.all().contains("Okay, left it.")); assertTrue(did.isEmpty());
     }
 
     @Test public void neverHangsAndYouCanCutIn() throws Exception {

@@ -62,13 +62,15 @@ public class JarvisService extends Service {
     private boolean allSaid;
     private Runnable afterSpeaking, pending;
     private Command.Kind which; // set while waiting for you to say which person
-    private int turn;
+    private volatile int turn;
     private int job, jobs; // the piece of work going on now, 0 when there is none
     private long life; // when that work last showed progress
     private boolean acting; // true once it has touched the screen
     private String lastSaid = "";
     private String before; // the last thing that can simply be done again
     private String reminding, quoted; private int asks; // a reminder that still needs its time, and text you selected in another app
+    private List<String> choices; private String wanted = "", unsent = ""; private int unclear; // people you were asked to choose from, the name you said, and the message that is waiting for the answer
+    private String meantFor = ""; // who you named, so nothing can go to somebody else
     private String letter; // who the next words you say are for, after "What should I say to them?"
     private Runnable refused;
     private volatile java.util.concurrent.CompletableFuture<String> waiting;
@@ -126,7 +128,7 @@ public class JarvisService extends Service {
     /* ---------- waiting for its name ---------- */
 
     private void rest() {
-        drop(); heads = 0; busy = false; part = ""; pending = null; refused = null; which = null; letter = null; reminding = null; quoted = null; follow = false; looked = false; job = 0;
+        drop(); heads = 0; busy = false; part = ""; pending = null; refused = null; which = null; letter = null; reminding = null; quoted = null; choices = null; meantFor = ""; question = null; follow = false; looked = false; job = 0;
         ui.removeCallbacks(sleepy); ui.postDelayed(sleepy, 15 * 60000);
         hide();
         if (!wakeOn) { stopSelf(); return; }
@@ -192,16 +194,16 @@ public class JarvisService extends Service {
 
     void wake() {
         if (busy) return;
-        busy = true; pending = null; which = null; letter = null; reminding = null; quoted = null;
+        busy = true; pending = null; which = null; letter = null; reminding = null; quoted = null; choices = null; meantFor = ""; question = null;
         deaf();
-        ui.removeCallbacks(sleepy); Local.wake(this);
+        ui.removeCallbacks(sleepy); Ears.wake(this); Local.wake(this);
         if (Mind.ready(this)) mind.warm();
         Log.add("Awake");
         show("Yes, boss?", "");
         hearWords();
     }
 
-    private final Runnable sleepy = () -> new Thread(Local::close, "sleep").start(); // gives the memory back when you haven't needed it for a while
+    private final Runnable sleepy = () -> new Thread(() -> { Local.close(); Ears.close(); }, "sleep").start(); // gives the memory back when you haven't needed it for a while
 
     /** Ends the work going on now. Nothing it still had planned will happen. */
     private void endJob() { drop(); heads = 0; job = 0; acting = false; mind.stop(); Local.stop(); java.util.concurrent.CompletableFuture<String> w = waiting; if (w != null) w.complete("Stopped"); }
@@ -209,12 +211,12 @@ public class JarvisService extends Service {
     /** You said "Jarvis" or tapped Talk while it was busy. It drops what it was doing and listens. */
     void interrupt() {
         Log.add("You cut in");
-        turn++; endJob(); voice.stop(); afterSpeaking = null; pending = null; refused = null; which = null; letter = null; reminding = null; quoted = null; queued = 0; follow = true;
+        turn++; endJob(); voice.stop(); afterSpeaking = null; pending = null; refused = null; which = null; letter = null; reminding = null; quoted = null; choices = null; meantFor = ""; question = null; queued = 0; follow = true;
         show("Yes, boss?", "");
         hearWords();
     }
 
-    void cancel() { turn++; endJob(); if (speech != null) speech.cancel(); voice.stop(); afterSpeaking = null; Log.add("Stopped"); rest(); }
+    void cancel() { turn++; endJob(); hush(); voice.stop(); afterSpeaking = null; Log.add("Stopped"); rest(); }
 
     /** How long Jarvis waits for you to start talking. */
     static final long PATIENCE = 10000, QUIET = 1600;
@@ -247,6 +249,7 @@ public class JarvisService extends Service {
         if (a == null || a.tool.equals("not_here") || a.tool.isEmpty() && (a.words.isEmpty() || Local.CLAIM.matcher(a.words).find())) { job = 0; say("I can't find that on the screen, boss. Which one do you mean?", this::more); return; }
         if (a.tool.isEmpty()) { Local.remember(said, "answered: " + a.words); say(a.words, this::more); return; }
         if (a.tool.equals("search")) { job = 0; List<Command> l = new ArrayList<>(); l.add(new Command(Command.Kind.SEARCH, a.args.optString("query"))); if (quick(l.get(0))) run(l, 0, said, job = ++jobs); else say("I can't find that on the screen, boss.", this::more); return; }
+        if (a.tool.equals("tap") && Hands.on != null) { AccessibilityNodeInfo n = Hands.on.number(a.args.optInt("number")); String t = n == null ? "" : Hands.name(n); if (sends(t) && !Command.plain(said).matches("(.* )?(send|sent|reply|text|message|tell|kirim|balas|bilang|pesan|go|it)( .*)?")) { job = 0; Log.add("It wanted to tap " + t + ", but you never said that"); say("I'm not sure what you mean, boss. Can you say it another way?", this::more); return; } } // never sends on a guess
         String tool = a.tool; JSONObject with = a.args; mind.screen = true; acting = true;
         try { if (tool.equals("scroll")) { tool = "move_screen"; with = new JSONObject().put("action", "scroll_" + a.args.optString("way", "down")); } else if (tool.equals("back")) { tool = "move_screen"; with = new JSONObject().put("action", "back"); } } catch (org.json.JSONException ignored) { }
         onScreen(mine, tool, with, t -> {
@@ -262,15 +265,15 @@ public class JarvisService extends Service {
     private void again() { int mine = turn; ui.postDelayed(() -> { if (mine == turn) openEar(); }, 250); }
 
     private void openEar() {
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) { say("This tablet has no speech service, so I can't understand words yet.", this::rest); return; }
+        boolean own = Ears.use(this);
+        if (!own && !SpeechRecognizer.isRecognitionAvailable(this)) { say("This tablet has no speech service, so I can't understand words yet.", this::rest); return; }
         deaf();
         soFar = "";
         int mine = ++turn;
         if (core != null) core.mode(CoreView.LISTEN);
         buttons();
-        if (speech != null) speech.destroy();
-        speech = SpeechRecognizer.createSpeechRecognizer(this);
-        speech.setRecognitionListener(new RecognitionListener() {
+        if (speech != null) { speech.destroy(); speech = null; }
+        RecognitionListener to = new RecognitionListener() {
             @Override public void onReadyForSpeech(Bundle b) { if (mine == turn && sub != null) sub.setText(Hands.on != null && Mind.box(JarvisService.this).getBoolean("takeover", false) ? "Listening, takeover is on" : "Listening"); }
             @Override public void onBeginningOfSpeech() { }
             @Override public void onRmsChanged(float db) { if (mine == turn && core != null) core.level((db + 2) / 12); }
@@ -285,9 +288,17 @@ public class JarvisService extends Service {
                 if (!net && SystemClock.elapsedRealtime() < until) { again(); return; }
                 Log.add(quiet ? "Nobody spoke" : "Speech error " + e);
                 if (quiet) missed(); else say(e == SpeechRecognizer.ERROR_NETWORK || e == SpeechRecognizer.ERROR_NETWORK_TIMEOUT ? "I need internet to understand words." : "The speech service had a problem.", JarvisService.this::rest); }
-        });
+        };
+        if (own) { Ears.listen(this, () -> mine == turn, to, Ears.names(hints, appNames(), pals())); return; }
+        speech = SpeechRecognizer.createSpeechRecognizer(this);
+        speech.setRecognitionListener(to);
         speech.startListening(languages(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true).putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L).putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L).putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName())));
     }
+
+    private void hush() { if (speech != null) speech.cancel(); } // its own ears stop by themselves when the turn is over
+    private List<String> pals; private long palsAt;
+    private List<String> pals() { if (pals == null || SystemClock.elapsedRealtime() - palsAt > 600000) { pals = new ArrayList<>(); palsAt = SystemClock.elapsedRealtime(); try { if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED) for (Calls.Person p : Calls.numbers(this)) pals.add(p.name); } catch (RuntimeException e) { Log.add("Contacts: " + e.getMessage()); } } return pals; }
+    private List<String> appNames; private List<String> appNames() { if (appNames == null) { appNames = new ArrayList<>(); for (ResolveInfo x : getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)) appNames.add(String.valueOf(x.loadLabel(getPackageManager()))); } return appNames; }
 
     private String soFar = "", part = "";
 
@@ -308,7 +319,7 @@ public class JarvisService extends Service {
         if (line != null) line.setText(all);
         ui.postDelayed(() -> { if (busy && part == all && soFar.isEmpty()) finish(); }, wait); // goes by the words, because the speech service may have had to start again meanwhile
     }
-    private void finish() { String all = part; part = ""; turn++; if (speech != null) speech.cancel(); heard(all); }
+    private void finish() { String all = part; part = ""; turn++; hush(); heard(all); }
 
     /** A short command that is already clear doesn't have to wait for the long silence at the end. */
     private void early(String s, int mine) {
@@ -316,14 +327,14 @@ public class JarvisService extends Service {
         soFar = s;
         if (s.isEmpty() || !part.isEmpty() || letter != null || Command.unfinished(s)) return;
         ui.postDelayed(() -> { if (mine == turn && s.equals(soFar)) headStart(s); }, 350);
-        ui.postDelayed(() -> { if (mine == turn && s.equals(soFar) && (ahead != null && Command.plain(ahead.said).equals(Command.plain(s)) || early != null && Command.plain(early.said).equals(Command.plain(s))) && Command.plain(s).split(" ").length > 2) { turn++; speech.cancel(); heard(s); } }, QUIET); // a whole sentence and then quiet
+        ui.postDelayed(() -> { if (mine == turn && s.equals(soFar) && (ahead != null && Command.plain(ahead.said).equals(Command.plain(s)) || early != null && Command.plain(early.said).equals(Command.plain(s))) && Command.plain(s).split(" ").length > 2) { turn++; hush(); heard(s); } }, QUIET); // a whole sentence and then quiet
         ui.postDelayed(() -> {
             if (mine != turn || !s.equals(soFar)) return;
             boolean clear;
             if (pending != null) clear = Command.plain(s).matches("yes|yeah|yep|no|nope|okay|ok|sure|ya|iya|tidak|jangan");
             else { Command c = Command.parse(s); clear = which == null && (c.open() ? c.kind == Command.Kind.UNKNOWN && Hands.on != null && Command.plain(s).split(" ").length <= 3 && Hands.on.target(Command.clean(s), true) != null : quick(c)); }
             if (!clear) return;
-            turn++; speech.cancel(); heard(s);
+            turn++; hush(); heard(s);
         }, 800);
     }
 
@@ -365,7 +376,8 @@ public class JarvisService extends Service {
     void answer(boolean yes) {
         Runnable go = pending, no = refused;
         if (go == null) return;
-        pending = null; refused = null; turn++; voice.stop(); afterSpeaking = null; if (speech != null) speech.cancel();
+        pending = null; refused = null; letterText = null; turn++; voice.stop(); afterSpeaking = null; hush();
+        if (!yes) { mind.lately("asked \u201c" + asked + "\u201d, and they said no, so that isn't done"); Local.remember(lastSaid, "asked: " + asked + " They said no, so that isn't done."); }
         if (yes) go.run(); else if (no != null) no.run(); else say("Okay, I won't.", this::more);
     }
 
@@ -373,8 +385,21 @@ public class JarvisService extends Service {
         Log.add("You said: " + s);
         if (ahead != null && !Command.plain(ahead.said).equals(Command.plain(s))) drop();
         if (line != null) line.setText(s);
-        if (pending != null) { answer(Command.yes(s)); return; }
+        if (pending != null) {
+            String change = Command.change(s, asked); if (change.isEmpty()) { answer(Command.yes(s)); return; }
+            Log.add("That changes the plan, so nothing was done"); String text = letterText, to = letterTo, q = asked + " They didn't say yes, so that isn't done.";
+            pending = null; refused = null; letterText = null; turn++; voice.stop(); afterSpeaking = null; hush(); endJob(); meantFor = ""; question = null;
+            String who = text == null ? null : Command.instead(change, people()); if (who != null) { lastSaid = "text " + who; write(who, text); return; } // the same message, for somebody else
+            String words = text == null ? null : Command.reworded(change); if (words != null) { lastSaid = "text " + to; write(to, words); return; } // other words, for the same person
+            mind.asked(q, lastSaid); Local.remember(lastSaid, "asked: " + q);
+            if (Mind.ready(this) && !mind.worn() && Command.parse(change).kind == Command.Kind.UNKNOWN) { lastSaid = change; think(change); return; } // it only makes sense with what was asked, and Gemini is better at that than the small brain
+            heard(change); return;
+        }
         if (Command.onlyName(s)) { hearWords(); return; } // you said its name again, nothing more
+        if (choices != null && chose(s)) return;
+        boolean answer = letter != null || reminding != null || which != null || question != null && SystemClock.elapsedRealtime() - questioned < 60000;
+        if (!answer) meantFor = "";
+        if (question != null) { if (answer) { mind.asked(question, lastSaid); Local.remember(lastSaid, "asked: " + question); } question = null; }
         lastSaid = s;
         Command c = Command.parse(s);
         if (letter != null) { String to = letter; letter = null; if (c.kind == Command.Kind.STOP && s.split(" ").length < 4 && !Command.plain(s).matches(".*(thank|bye|makasih|kasih).*")) { say("Okay, I won't write anything.", this::more); return; } write(to, s); return; }
@@ -392,6 +417,7 @@ public class JarvisService extends Service {
         if (f == 0) { boolean was = Focus.until(this) > 0; Focus.stop(this); say(was ? "Focus is over." : "You weren't in focus.", this::more); return; }
         if (f > 0) { say(Focus.start(this, f), this::rest); return; }
         if (quoted != null && c.kind != Command.Kind.STOP && c.kind != Command.Kind.WAIT) { about(s); return; }
+        if (which == null && Hands.on != null && app("WhatsApp") != null) { String[] l = Command.letter(s, people()); if (l != null) { write(l[0], l[1]); return; } }
         String to = which != null ? null : Command.friend(s);
         if (to != null && Hands.on != null && app("WhatsApp") != null) { write(to, ""); return; }
         if (which != null && c.kind != Command.Kind.STOP) { Command.Kind k = which; which = null; call(c.kind == Command.Kind.UNKNOWN ? c.what : Command.clean(s), k == Command.Kind.VIDEO); return; }
@@ -418,6 +444,14 @@ public class JarvisService extends Service {
         }
         act(c);
     }
+
+    /** Names it can recognise at the start of a message: chats on the screen and your contacts. */
+    private List<String> people() {
+        List<String> l = new ArrayList<>(); if (Hands.on != null) l.addAll(Hands.on.chats());
+        if (checkSelfPermission(android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED) for (Calls.Person p : Calls.numbers(this)) l.add(p.name);
+        return l;
+    }
+    private String question; private long questioned; // what Jarvis last asked you, so your answer makes sense to whichever brain gets it
 
     /** Writes to someone on WhatsApp without needing Gemini. With no text it opens the chat and asks what to say. */
     private void write(String who, String text) {
@@ -528,8 +562,31 @@ public class JarvisService extends Service {
             String name = Hands.name(n), app = h.app();
             doing((hold ? "Holding " : "Tapping ") + (name.length() > 40 ? name.substring(0, 40) : name.isEmpty() ? c.what : name));
             Runnable go = () -> { if (mine != job) return; n.refresh(); boolean ok = h.app().equals(app) && (hold ? h.hold(n) : h.tap(n)); Log.add("Tap: " + (ok ? "worked" : "failed")); if (ok) next.run(); else stuck(said, i, "That tap didn't work."); };
+            if (!hold && sends(name + " " + c.what)) { String bad = wrongChat(); if (bad.isEmpty()) ask(sendQuestion(), sameChat(go, () -> say("The chat changed, so I didn't send it.", this::more))); else { job = 0; say(bad, this::more); } return; }
             if (!hold && !n.isEditable() && (Command.risky(name) || Command.risky(c.what) || Command.careful(app))) ask("Tap " + (name.isEmpty() ? c.what : name) + ". Okay?", go); else go.run();
         }, mine);
+    }
+
+    /** Asks before anything is sent, and always says what and to whom. If you named somebody and this is another chat, it doesn't send at all. */
+    private boolean sends(String label) { return Hands.on != null && Hands.on.writing() != null && Command.plain(label).matches("(.* )?(send|kirim|enter)( .*)?"); }
+    private String wrongChat() { String to = Hands.on == null ? "" : Hands.on.chatWith(); return meantFor.isEmpty() || Hands.on == null || Hands.on.chatOpen(meantFor) ? "" : (to.isEmpty() ? "I can't see whose chat this is" : "This chat is with " + to) + ", not " + meantFor + ". So I didn't send anything."; }
+    private String sendQuestion() { String to = Hands.on.chatWith(), t = Hands.on.draft(); return "Send " + (t.isEmpty() ? "this" : t.length() > 90 ? "the long message in the box" : "\u201c" + t + "\u201d") + (to.isEmpty() ? "? I can't see who this chat is with." : " to " + to + "?"); }
+    /** After the yes: only when it is still the same chat with the same words. */
+    private Runnable sameChat(Runnable go, Runnable changed) { String to = Hands.on.chatWith(), t = Hands.on.draft(); return () -> { if (Hands.on == null || !Hands.on.chatWith().equals(to) || !Hands.on.draft().equals(t)) { Log.add("The chat changed, so nothing was sent"); changed.run(); } else go.run(); }; }
+
+    /** Asks which person you mean and keeps the message, so your answer finishes the job. */
+    private String which(String who, String text, List<String> names) { choices = new ArrayList<>(names); wanted = who; unsent = text; unclear = 0; return "\u0002Which one? " + String.join(", ", names.subList(0, names.size() - 1)) + ", or " + names.get(names.size() - 1) + "?"; }
+    /** Your answer to "Which one?". True when it was used. */
+    private boolean chose(String s) {
+        List<String> l = choices; String who = wanted, text = unsent; choices = null;
+        String p = Command.plain(s); Command c = Command.parse(s);
+        if (c.kind == Command.Kind.STOP || p.matches("(no|none|nobody|never ?mind|cancel|forget it|gak jadi|ga jadi|batal|bukan)( .*)?")) { say("Okay, nothing sent.", this::more); return true; }
+        int i = Command.choose(s, l); String pick = i >= 0 ? l.get(i) : "";
+        if (pick.isEmpty() && Hands.on != null && (p.equals(Command.plain(who)) || p.matches("(.* )?(screen|layar|here|this|that one|ini|situ|sini|top|just \\w+)( .*)?"))) { AccessibilityNodeInfo n = Hands.on.chatRow(who); if (n != null) pick = String.valueOf(n.getText() != null ? n.getText() : n.getContentDescription()); }
+        if (!pick.isEmpty()) { Log.add("You meant " + pick); lastSaid = "text " + pick; write(pick, text); return true; }
+        if (c.kind != Command.Kind.UNKNOWN || p.split(" ").length > 6) return false; // you moved on to something else
+        if (unclear > 0) { say("I still don't know who, so I didn't send anything.", this::more); return true; }
+        choices = l; unclear = 1; say("Sorry, which one? Say the first, the second, or the name.", this::more); return true;
     }
 
     /** Opens a WhatsApp chat by the name on the screen. This also finds groups, and people who aren't in the contacts. */
@@ -571,14 +628,18 @@ public class JarvisService extends Service {
         if (n != null || tries >= 10) { d.accept(n != null && Hands.on.tap(n)); return; }
         Hands.on.fresh(); ui.postDelayed(() -> press(mine, tries + 1, d), 300);
     }
-    private void send(int mine, String who, String text, java.util.function.Consumer<String> d, java.util.function.Consumer<String> show) {
+    private void send(int mine, String who, String text, java.util.function.Consumer<String> d, java.util.function.Consumer<String> show) { send(mine, who, text, d, show, 0); }
+    private void send(int mine, String who, String text, java.util.function.Consumer<String> d, java.util.function.Consumer<String> show, int tries) {
         if (mine != job) return;
-        String real = Hands.on == null ? "" : Hands.on.chatName(who), to = real.isEmpty() ? who : real; // the name that is really at the top of the chat
-        ask("Send " + (text.length() > 90 ? "it" : "\u201c" + text + "\u201d") + " to " + to + "?", () -> {
+        Hands h = Hands.on; String to = h == null ? "" : h.chatWith(), real = h == null ? "" : h.chatName(who); // the name that is really at the top of the chat
+        if (real.isEmpty() && tries < 10) { ui.postDelayed(() -> send(mine, who, text, d, show, tries + 1), 300); return; } // it may still be opening
+        if (real.isEmpty()) { Log.add("The open chat isn't " + who); if (h != null && !to.isEmpty()) d.accept("\u0002WhatsApp shows " + to + " instead of " + who + ", so I didn't send anything."); else d.accept("\u0002I can't see whose chat this is, so I didn't send anything."); return; }
+        ask("Send " + (text.length() > 90 ? "it" : "\u201c" + text + "\u201d") + " to " + real + "?", () -> {
             if (mine != job || Hands.on == null) return;
-            if (!real.isEmpty() && !Hands.on.chatOpen(real)) { show.accept("A different chat is open now, so nothing was sent."); return; }
+            if (!Hands.on.chatWith().equals(to) || !Hands.on.chatOpen(who)) { show.accept("A different chat is open now, so nothing was sent."); return; }
             press(mine, 0, ok -> { Log.add("Send: " + (ok ? "tapped" : "no button")); show.accept(ok ? "Sent. That message is finished, so don't write it again." : "The message is written, but I couldn't find the send button."); });
         }, () -> { if (mine == job) d.accept("\u0002Okay, not sent. It's still written there."); });
+        letterText = text; letterTo = real;
     }
 
     /** Waits until an app is really in front. */
@@ -614,7 +675,8 @@ public class JarvisService extends Service {
 
     /** Asks first, then waits for a clear yes. */
     private void ask(String question, Runnable go) { ask(question, go, null); }
-    private void ask(String question, Runnable go, Runnable no) { pending = go; refused = no; say(question, () -> { if (pending != null) hearWords(); }); }
+    private String asked = "", letterText, letterTo; // the yes or no question that is open, the message it is about and who it is for
+    private void ask(String question, Runnable go, Runnable no) { asked = question; letterText = null; pending = go; refused = no; say(question, () -> { if (pending != null) hearWords(); }); }
 
     /** The top edge of the pop-up, so a swipe never lands on it. */
     private int floor() { if (panel == null || panel.getHeight() == 0) return Integer.MAX_VALUE; int[] at = new int[2]; panel.getLocationOnScreen(at); return at[1] - 8; }
@@ -836,7 +898,6 @@ public class JarvisService extends Service {
         onScreen(mine, a.tool, a.args, t -> {
             if (mine != job || t.isEmpty()) return;
             if (t.startsWith("\u0002")) { say(t.substring(1), this::more); return; }
-            if (t.startsWith("More than one fits. Ask which: ")) { say("Which one? " + t.substring(31) + "?", this::more); return; }
             if (t.matches("(?s)(Done|Opened|Playing|Sent|Scrolled|Refreshed|Saved|Now).*")) {
                 Local.remember(said, "used " + a.tool + " " + a.args); mind.lately(said);
                 if (a.tool.equals("play") || a.tool.equals("music") && a.args.optString("action").equals("play")) rest(); else if (a.tool.equals("remember")) say("I'll remember that.", this::more); else more();
@@ -991,6 +1052,15 @@ public class JarvisService extends Service {
         try { return r.get(120, TimeUnit.SECONDS); } catch (Exception e) { return "That failed."; } finally { waiting = null; }
     }
 
+    /** Several contacts share that name. A chat in WhatsApp with exactly that name wins, and otherwise it asks. */
+    private void several(int mine, String who, String text, String found, java.util.function.Consumer<String> d, Runnable write) {
+        List<String> names = new ArrayList<>(java.util.Arrays.asList(found.substring(found.indexOf(": ") + 2).split(", ")));
+        Runnable look = () -> { if (mine != job) return; if (Hands.on != null && Hands.on.chatHere(who)) write.run(); else d.accept(which(who, text, names)); };
+        ResolveInfo x = app("WhatsApp"); if (Hands.on == null || x == null || Hands.on.app().equals(Calls.WHATSAPP)) { look.run(); return; }
+        if (!start(launch(x))) { look.run(); return; }
+        arrive(Calls.WHATSAPP, 0, () -> Hands.on.settle(look), look, mine);
+    }
+
     private void onScreen(int mine, String name, JSONObject a, java.util.function.Consumer<String> d) {
         Hands h = Hands.on;
         boolean see = mind.screen && h != null;
@@ -1007,7 +1077,8 @@ public class JarvisService extends Service {
         if (name.equals("whatsapp_message") && (a.optString("text").trim().isEmpty() || Command.plain(a.optString("text")).equals(Command.plain(a.optString("name"))))) { // the name again is not a message
             try { a.put("text", ""); } catch (org.json.JSONException ignored) { }
             String t = use(name, a), who = a.optString("name"), what = "\u0002What should I say to " + who + ", boss?";
-            if (h == null || t.startsWith("The chat with") || t.startsWith("More than one")) { if (t.startsWith("The chat with")) letter = who; d.accept(t.startsWith("The chat with") ? what : t); return; }
+            if (t.startsWith("More than one")) { several(mine, who, "", t, d, () -> chat(mine, who, () -> { letter = who; d.accept(what); }, () -> d.accept(t))); return; }
+            if (h == null || t.startsWith("The chat with")) { if (t.startsWith("The chat with")) letter = who; d.accept(t.startsWith("The chat with") ? what : t); return; }
             acting = true; doing("Finding " + who); // not in the contacts, or contacts are off: find the chat in WhatsApp itself, like you would
             chat(mine, who, () -> { String real = h.chatName(who); letter = real.isEmpty() ? who : real; d.accept("\u0002What should I say to " + letter + ", boss?"); }, () -> show.accept("There is no chat called " + who + " in WhatsApp, also after searching. If a name on the screen sounds like it, call whatsapp_message again with that exact name. Otherwise say so.")); return;
         }
@@ -1017,12 +1088,15 @@ public class JarvisService extends Service {
                 doubted = mine; Log.add("Checking who it is for");
                 show.accept("Stop. A different chat is open, and they didn't say " + who + ". If they named nobody, it is for the chat that is open: call whatsapp_message again with the name at the top of that chat. Only use " + who + " if that is who they meant, such as mum for Ibu."); return;
             }
-            String t = use(name, a);
+            if (Command.mentions(lastSaid, who)) meantFor = who;
+            String t = h.chatHere(who) ? "Its chat is right here." : use(name, a); // the chat you can see beats a search through the contacts
             acting = true; doing("Writing to " + who);
             Runnable failed = () -> show.accept("I couldn't find a chat called " + who + " that way. If you can see the right chat, call whatsapp_message again with the exact name on the screen.");
             if (t.startsWith("The chat with")) arrive(Calls.WHATSAPP, 0, () -> h.settle(() -> send(mine, who, text, d, show)), failed, mine);
-            else if (t.startsWith("More than one")) d.accept(t);
-            else chat(mine, who, () -> { if (h.put(h.writing(), text, true)) h.settle(() -> send(mine, who, text, d, show)); else show.accept("The chat is open, but the message box did not take the text."); }, failed);
+            else {
+                Runnable write = () -> chat(mine, who, () -> { if (h.put(h.writing(), text, true)) h.settle(() -> send(mine, who, text, d, show)); else show.accept("The chat is open, but the message box did not take the text."); }, failed);
+                if (t.startsWith("More than one")) several(mine, who, text, t, d, write); else write.run();
+            }
             return;
         }
         if (name.equals("device")) { boolean ok = device(a.optString("action")); ui.postDelayed(() -> d.accept(ok ? "Done." : "Android refused, or Jarvis hands is off."), 1600); return; }
@@ -1043,6 +1117,7 @@ public class JarvisService extends Service {
                     if (ok && !n.isEditable()) { h.settle(() -> show.accept(h.boxes() > boxes ? "It opened a place to type. Fill it in if that is part of the job." : Command.risky(t) ? "It was tapped after their yes. Look whether one more step is needed to finish." : "Tapped.")); if (Command.wipes(t)) wiped = mine; return; } show.accept(!ok ? "That tap did not work." : Command.risky(t) ? "It was tapped after their yes. Look whether one more step is needed to finish." : "Tapped."); if (ok && Command.wipes(t)) wiped = mine; };
                 boolean sure = Command.wipes(t) && wiped == mine; // the second "Delete" of a delete you already said yes to
                 boolean needs = !sure && (t.isEmpty() || Command.risky(t) || Command.careful(app) && !Command.harmless(app));
+                if (sends(t)) { guard(go, no, show); return; }
                 if (needs) ask("Tap " + (t.isEmpty() ? "a button with no name" : t.length() > 60 ? t.substring(0, 60) : t) + ". Okay?", go, no); else go.run();
                 return;
             }
@@ -1060,6 +1135,7 @@ public class JarvisService extends Service {
                     if (under) w.setVisibility(android.view.View.INVISIBLE);
                     ui.postDelayed(() -> { boolean ok = mine == job && h.poke(p, hold); Log.add("Tap on the picture: " + (ok ? "sent" : "failed")); ui.postDelayed(() -> { if (under) w.setVisibility(android.view.View.VISIBLE); show.accept(ok ? (risky ? "It was tapped after their yes. " : "Tapped. ") + "Look at the new picture to see if it worked." : "That tap did not work."); }, hold ? 900 : 300); }, under ? 200 : 0);
                 };
+                if (sends(what + " " + t)) { guard(go, no, show); return; }
                 if (what.isEmpty() || risky && !(wiped == mine && Command.wipes(what) && (t.isEmpty() || Command.wipes(t))) || Command.careful(app) && !Command.harmless(app)) ask("Tap " + (what.isEmpty() ? "a spot on the screen" : what.length() > 60 ? what.substring(0, 60) : what) + ". Okay?", go, no); else go.run();
                 return;
             }
@@ -1075,9 +1151,13 @@ public class JarvisService extends Service {
                 AccessibilityNodeInfo f = h.field("");
                 Runnable go = () -> { if (mine != job) return; doing("Working"); show.accept(h.enter() ? "Pressed." : "That did not work. Tap the search or go button instead."); };
                 String about = f == null ? "" : (Hands.label(f) + " " + f.getHintText() + " " + f.getViewIdResourceName()).toLowerCase(Locale.ROOT);
-                if (about.matches("(?s).*(search|cari|url_bar|location_bar|address).*")) go.run(); else ask("Press enter here. Okay?", go, no);
+                if (about.matches("(?s).*(search|cari|url_bar|location_bar|address).*")) go.run(); else if (h.writing() != null) guard(go, no, show); else ask("Press enter here. Okay?", go, no);
             }
         }
+    }
+
+    private void guard(Runnable go, Runnable no, java.util.function.Consumer<String> show) {
+        String bad = wrongChat(); if (bad.isEmpty()) ask(sendQuestion(), sameChat(go, () -> show.accept("The chat changed, so nothing was sent.")), no); else { Log.add("Stopped: " + bad); show.accept("That did not work. " + bad + " Use whatsapp_message with the name they said."); }
     }
 
     /** A search box still needs its search pressed, so typing there is never the last step. */
@@ -1163,6 +1243,7 @@ public class JarvisService extends Service {
 
     private void say(String text, Runnable then) {
         Log.add("Jarvis: " + text);
+        question = pending == null && text.trim().endsWith("?") ? text : null; questioned = SystemClock.elapsedRealtime();
         deaf();
         int mine = ++turn;
         afterSpeaking = () -> { if (mine == turn) { afterSpeaking = null; then.run(); } };
@@ -1225,7 +1306,7 @@ public class JarvisService extends Service {
         left.setText(asking ? "Yes" : working ? "Talk" : "Take over");
         can &= !Mind.box(this).getBoolean("takeover", false); // it is on already, so there is nothing to press
         left.setVisibility(asking || working || can ? android.view.View.VISIBLE : android.view.View.GONE);
-        left.setOnClickListener(v -> { if (asking) answer(true); else if (working) interrupt(); else { turn++; if (speech != null) speech.cancel(); takeOver(""); } });
+        left.setOnClickListener(v -> { if (asking) answer(true); else if (working) interrupt(); else { turn++; hush(); takeOver(""); } });
         right.setText(asking ? "No" : "Stop");
         right.setOnClickListener(v -> { if (asking) answer(false); else cancel(); });
     }

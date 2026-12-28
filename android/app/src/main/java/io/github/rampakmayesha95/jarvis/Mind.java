@@ -49,7 +49,10 @@ final class Mind {
     private final List<String> lately = new ArrayList<>();
     /** Quick commands don't go through Gemini, so this tells it about them the next time you talk. */
     void lately(String what) { synchronized (lately) { lately.add(what); while (lately.size() > 6) lately.remove(0); } } // its own lock, so the screen never waits for a thought
-    private String caughtUp() { synchronized (lately) { if (lately.isEmpty()) return ""; String s = "(Since we last talked, I did these for them: " + String.join("; ", lately) + ".)\n"; lately.clear(); return s; } }
+    private String asked = "";
+    /** Something the tablet asked by itself. Without this, the answer would make no sense to Gemini. */
+    void asked(String question, String about) { synchronized (lately) { asked = "(You just asked them: " + question + " That was about their request: " + about + ". Their words now are probably the answer, so finish that request.)\n"; } }
+    private String caughtUp() { synchronized (lately) { String q = asked; asked = ""; if (lately.isEmpty()) return q; String s = "(Since we last talked, I did these for them: " + String.join("; ", lately) + ".)\n"; lately.clear(); return s + q; } }
     /** Models that were busy or slow a moment ago, and when to try them again. */
     private final java.util.Map<String, Long> tired = new java.util.concurrent.ConcurrentHashMap<>();
     /** True when every free model is busy or used up. */

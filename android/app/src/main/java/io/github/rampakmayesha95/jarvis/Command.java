@@ -123,7 +123,11 @@ final class Command {
     /** Whether this can wait for more words: "type" and "search for" may still be going on. */
     boolean open() { return kind == Kind.TYPE || kind == Kind.SEARCH || kind == Kind.TOOL && !what.equals("music") || kind == Kind.UNKNOWN || kind == Kind.HELP || kind == Kind.TAKEOVER || kind == Kind.CALL || kind == Kind.VIDEO; }
     /** How a word sounds, roughly, so light and lite are the same. */
-    private static String sound(String w) { return w.replace("ght", "t").replace("ph", "f").replace("ck", "k").replaceAll("(.)\\1", "$1").replaceAll("(?<=..)e$", ""); }
+    private static String sound(String w) {
+        w = w.replace("ght", "t").replace("ph", "f").replace("ck", "k"); StringBuilder b = new StringBuilder();
+        for (int i = 0; i < w.length(); i++) { b.append(w.charAt(i)); if (i + 1 < w.length() && w.charAt(i + 1) == w.charAt(i)) i++; }
+        return b.length() > 2 && b.charAt(b.length() - 1) == 'e' ? b.substring(0, b.length() - 1) : b.toString();
+    }
     private static final java.util.regex.Pattern FRIEND = java.util.regex.Pattern.compile("(?:(?:send|write|kirim) (?:a |an )?(?:text|message|whatsapp|wa|dm|pesan)(?: to| ke| buat)?|text|message|whatsapp|dm|wa) (?:to |ke )?(?:my (?:friend |friends |group |mate |classmate |lecturer |boss )?|the |temen ?ku |teman ?ku )?((?:\\S+)(?: \\S+)?)(?: on whatsapp| di whatsapp)?");
     /** The person in "text Rani", when that is all you said. */
     static String friend(String said) {
@@ -131,6 +135,37 @@ final class Command {
         if (!m.matches()) return null;
         String who = m.group(1);
         return who.matches("(?:.* )?(me|him|her|them|it|this|that|back|everyone|someone|something|size|box|app|web|again|here|chat|group|messages?|settings|dia|mereka|ini|itu|lagi|saying|about|hi|hello)(?: .*)?") ? null : who;
+    }
+
+    private static final Pattern LETTER = Pattern.compile("(?i)^\\s*(?:(?:please|can you|could you|tolong|jarvis)[, ]+)*(?:text|message|whatsapp|wa|dm|send (?:a )?(?:text|message|whatsapp) to|kirim (?:pesan )?(?:ke|buat)|chat)\\s+(.+)$");
+    /** "text Rani see you there" split into who and what, when it starts with a name you really have. Null when it isn't that clear. */
+    static String[] letter(String said, List<String> names) {
+        Matcher m = LETTER.matcher(said); if (!m.matches()) return null;
+        String[] w = m.group(1).trim().split("\\s+"); List<String> clean = new ArrayList<>(); for (String x : names) clean.add(plain(x));
+        for (int n = Math.min(5, w.length - 1); n > 0; n--) {
+            String who = plain(String.join(" ", java.util.Arrays.copyOf(w, n))), rest = String.join(" ", java.util.Arrays.copyOfRange(w, n, w.length));
+            if (who.length() < 2) continue;
+            for (String x : clean) if (x.equals(who) || (x + " ").startsWith(who + " ") && who.length() > 2) {
+                rest = rest.replaceFirst("(?i)^(?:and )?(?:saying|say|bilang)[:,]?\\s+", "");
+                return plain(rest).matches("(that|to|if|whether|about|and|then|kalau|supaya|agar|untuk|tentang)( .*)?") ? null : new String[]{String.join(" ", java.util.Arrays.copyOf(w, n)), rest}; // those have to be put in other words first
+            }
+        }
+        return null;
+    }
+
+    /** Which of the names you were just asked about you mean, or -1. */
+    static int choose(String said, List<String> names) {
+        String s = plain(said); int last = names.size() - 1;
+        List<Integer> m = match(s, names); if (m.size() == 1) return m.get(0);
+        java.util.Set<String> all = new java.util.HashSet<>(java.util.Arrays.asList(s.split(" "))); int best = -1, top = 0; boolean tie = false; List<String> clean = new ArrayList<>(); for (String x : names) clean.add(plain(x));
+        for (int i = 0; i <= last; i++) { // the word that only one of them has
+            int v = 0; for (String x : clean.get(i).split(" ")) { int in = 0; for (String y : clean) if ((" " + y + " ").contains(" " + x + " ")) in++; boolean said1 = all.contains(x); if (!said1 && x.length() > 3) for (String a : all) said1 |= near(a, x); if (said1 && in == 1) v++; }
+            if (v > top) { top = v; best = i; tie = false; } else if (v == top && v > 0) tie = true;
+        }
+        if (best >= 0 && !tie) return best;
+        String[] order = {"first|pertama|1|satu", "second|kedua|2|dua", "third|ketiga|3|tiga", "fourth|keempat|4|empat", "fifth|kelima|5|lima"};
+        for (int i = 0; i <= last && i < order.length; i++) if (s.matches("(.* )?(" + order[i] + ")( .*)?")) return i;
+        return s.matches("(.* )?(last|terakhir)( .*)?") ? last : -1;
     }
 
     /** Whether a message uses at least one word you really said, apart from the name. */
@@ -237,6 +272,26 @@ final class Command {
     static boolean shown(String s) { return plain(s).matches("(?:.* )?(?:(?:the |that |this |a )?(?:videos?|clip|one|thing|picture|thumbnail|song|post) (?:with|where|that|about|of|in|on|by|yang|next|below|above)|(?:first|second|third|fourth|last|top|bottom|left|right|middle|next) (?:video|one|clip|song|post|result)|video (?:pertama|kedua|terakhir|itu|ini|yang))(?: .*)?"); }
     static boolean yes(String said) { return clean(said).matches("(yes|yeah|yep|yup|ya|sure|ok|okay|correct|right|go|do it|go ahead|confirm|call|iya|yoi|oke|okey|boleh|lanjut|betul|benar|silakan)( .*)?") && !no(said); }
     static boolean no(String said) { return clean(said).matches("(.* )?(no|nope|don't|do not|stop|cancel|wrong|wait|never ?mind|tidak|tak|(e?ng)?gak?|ndak|jangan|batal|bukan|salah|tunggu|berhenti)( .*)?"); }
+    private static final java.util.Set<String> SMALL = new java.util.HashSet<>(java.util.Arrays.asList(("yes yeah yep yup ya sure ok okay correct right go do it ahead confirm call send that this is s please him her them the a one jarvis boss thanks thank you i said no nope don t dont not stop cancel wrong wait never mind nevermind um uh hmm eh oh and to now just want tell text message tap press "
+            + "iya yoi oke okey boleh lanjut betul benar silakan tidak tak engga enggak ngga nggak ga gak ndak jangan batal bukan salah tunggu berhenti kirim aja dong deh sih itu ini dia nya yang ke sekarang makasih").split(" ")));
+    private static final Pattern LEAD = Pattern.compile("(?i)^(?:(?:no|nope|yes|yeah|yep|sure|ok|okay|wait|stop|cancel|actually|sorry|um|uh|oh|but|not (?:to )?(?:him|her|them|that|this|it|that one|this one)|wrong (?:person|one|chat)|tidak|enggak|nggak|gak|bukan(?: (?:dia|itu|yang itu))?|jangan|salah|eh|tapi)\\b[,.! ]*)+");
+    /** What you want instead, when an answer to a yes or no question says more than yes or no. "No, tell Nadia" is a change of plan, and so is "yes, but to Nadia". Empty when it was just an answer. */
+    static String change(String said, String question) {
+        java.util.Set<String> known = new java.util.HashSet<>(java.util.Arrays.asList(plain(question).split(" "))); boolean fresh = false;
+        for (String w : plain(said).split(" ")) if (!w.isEmpty() && !SMALL.contains(w) && !known.contains(w)) fresh = true;
+        return fresh ? LEAD.matcher(said.trim()).replaceFirst("").trim() : "";
+    }
+    private static final Pattern TOWARDS = Pattern.compile("(?i)^(?:(?:please|just|can you|i (?:mean|meant|said)|maksudku|maksudnya|send|text|tell|message|give|kirim|it'?s|that'?s|it|that|this|to|for|the|my|ke|buat|untuk|kasih)\\s+)*(\\S+(?: \\S+){0,3}?)(?: instead| please| aja| dong)?$");
+    private static final Pattern REWORD = Pattern.compile("(?i)^(?:please |just |can you |tolong )*(?:say|write|change it to|make it say|put|bilang|tulis|ganti jadi|ganti)[:,]? (.+?)(?:,? (?:instead|please|aja|dong|saja))?[.]?$");
+    /** The new words in "no, say good morning instead". Null when it needs thinking, such as "say it nicer" or "say that I'm late". */
+    static String reworded(String change) {
+        Matcher m = REWORD.matcher(change.trim()); return !m.matches() || plain(m.group(1)).matches("(it|that|this|to|if|whether|something|sorry for me|about|the same|in|him|her|them|kalau|itu|ini|yang|pakai)( .*)?") ? null : m.group(1).trim();
+    }
+    /** The person in "no, it's for Nadia", out of the names you have. Null when you said more than a name. */
+    static String instead(String change, List<String> names) {
+        Matcher m = TOWARDS.matcher(change.trim().replaceAll("[.!?]+$", "")); if (!m.matches()) return null;
+        String who = plain(m.group(1)); for (String x : names) { String p = plain(x); if (who.length() > 1 && (p.equals(who) || (p + " ").startsWith(who + " "))) return m.group(1); } return null;
+    }
     /** Things that are hard to undo, so Jarvis asks first. */
     static boolean risky(String label) { return RISKY.matcher(label.toLowerCase(Locale.ENGLISH)).find(); }
     static boolean wipes(String label) { return label.toLowerCase(Locale.ENGLISH).matches("(?s).*\\b(delete|remove|trash|erase|hapus|buang)\\b.*"); }
@@ -261,7 +316,20 @@ final class Command {
         return best;
     }
 
-    static String plain(String s) { return java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).toLowerCase(Locale.ENGLISH).replaceAll("\\p{M}", "").replaceAll("[^\\p{L}\\p{N}]+", " ").trim(); }
+    /** Only small letters and numbers with single spaces, without accents. It is used on every name there is, so it is written to be quick. */
+    static String plain(String s) {
+        boolean easy = true; for (int i = 0; i < s.length() && easy; i++) easy = s.charAt(i) < 128;
+        if (!easy) s = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).toLowerCase(Locale.ENGLISH);
+        StringBuilder b = new StringBuilder(s.length()); boolean gap = false;
+        for (int i = 0, c; i < s.length(); i += Character.charCount(c)) {
+            c = s.codePointAt(i); int t = Character.getType(c);
+            if (t == Character.NON_SPACING_MARK || t == Character.ENCLOSING_MARK || t == Character.COMBINING_SPACING_MARK) continue;
+            if (!Character.isLetter(c) && t != Character.DECIMAL_DIGIT_NUMBER && t != Character.LETTER_NUMBER && t != Character.OTHER_NUMBER) { gap = true; continue; }
+            if (gap && b.length() > 0) b.append(' ');
+            gap = false; b.appendCodePoint(easy && c >= 'A' && c <= 'Z' ? c + 32 : c);
+        }
+        return b.toString();
+    }
 
     private static int score(String w, String n) {
         if (n.isEmpty()) return 0;

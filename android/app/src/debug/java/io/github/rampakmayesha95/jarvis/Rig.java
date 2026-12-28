@@ -29,7 +29,15 @@ public class Rig extends BroadcastReceiver {
         };
         if (i.getBooleanExtra("nobrain", false)) Mind.box(c).edit().remove("key").commit();
         if (i.getBooleanExtra("same", false)) {
-            try { File d = c.getExternalFilesDir(null); StringBuilder b = new StringBuilder(); for (String l : Files.readAllLines(new File(d, "phrases.txt").toPath())) b.append(meaning(l)).append('\n'); Files.write(new File(d, "phrases.out").toPath(), b.toString().getBytes("UTF-8")); out("SAME DONE"); } catch (Exception e) { out("SAME FAILED " + e); }
+            new Thread(() -> { // not on the main thread: Android stops an app that is busy there for long
+                try {
+                    File d = c.getExternalFilesDir(null); StringBuilder b = new StringBuilder(); long worst = 0, t0 = System.nanoTime(); String slow = "";
+                    int done = 0; for (String l : Files.readAllLines(new File(d, "phrases.txt").toPath())) { if (++done % 100 == 0) out("SAME at " + done); long t = System.nanoTime(); b.append(meaning(l)).append('\n'); t = System.nanoTime() - t; if (t > worst) { worst = t; slow = l; } }
+                    Files.write(new File(d, "phrases.out").toPath(), b.toString().getBytes("UTF-8")); out("SAME DONE in " + (System.nanoTime() - t0) / 1000000 + " ms, slowest " + worst / 1000000 + " ms: " + slow);
+                    java.util.List<String> many = new java.util.ArrayList<>(); for (int n = 0; n < 500; n++) many.add("Person Number" + n); many.add("Farhan Kampus");
+                    for (int n = 0; n < 3; n++) { long t = System.nanoTime(); Command.letter("text farhan hello there", many); long u = System.nanoTime(); Command.choose("um the farhan one", many.subList(490, 501)); out("SAME letter with 501 names " + (u - t) / 1000000 + " ms, choose of 11 " + (System.nanoTime() - u) / 1000000 + " ms"); }
+                } catch (Exception e) { out("SAME FAILED " + e); }
+            }).start();
             return;
         }
         try { lines = Files.readAllLines(new File(c.getExternalFilesDir(null), "script.txt").toPath()); } catch (Exception e) { out("no script " + e); return; }
@@ -44,7 +52,7 @@ public class Rig extends BroadcastReceiver {
             Command c = Command.parse(s); b.append(c.kind).append(' ').append(c.what).append(' ').append(new java.util.TreeMap<>(map(c.with)));
             List<Command> l = Command.steps(s); if (l != null) for (Command x : l) b.append(" + ").append(x.kind).append(' ').append(x.what);
             b.append(" | ").append(Command.friend(s)).append(' ').append(Command.focus(s)).append(' ').append(Command.reminder(s)).append(' ').append(Command.yes(s)).append(Command.unfinished(s)).append(Command.onlyName(s)).append(Command.risky(s)).append(' ').append(Command.sense(s)).append(' ').append(Command.plain(s)).append(' ').append(Mind.tidy(s)).append(' ').append(Local.CLAIM.matcher(s).find());
-            When w = When.read(s, java.time.ZonedDateTime.of(2026, 12, 28, 14, 0, 0, 0, java.time.ZoneId.of("Asia/Kuala_Lumpur"))); b.append(" | ").append(When.asks(s)).append(' ').append(w.what).append(' ').append(w.at == null ? "none" : w.at.toLocalDateTime()).append(' ').append(w.repeat).append(w.day).append(w.over).append(' ').append(When.length(s)).append(Command.shown(s));
+            When w = When.read(s, java.time.ZonedDateTime.of(2026, 12, 28, 14, 0, 0, 0, java.time.ZoneId.of("Asia/Kuala_Lumpur"))); b.append(" | ").append(When.asks(s)).append(' ').append(w.what).append(' ').append(w.at == null ? "none" : w.at.toLocalDateTime()).append(' ').append(w.repeat).append(w.day).append(w.over).append(' ').append(When.length(s)).append(Command.shown(s)).append(' ').append(java.util.Arrays.toString(Command.letter(s, java.util.Arrays.asList("Farhan", "Rani Putri", "Bagas", "Test")))).append(Command.choose(s, java.util.Arrays.asList("Farhan Kampus", "Farhan Siregar Kampus", "farhan futsal"))).append(Command.change(s, "Send \u201chello\u201d to Farhan?")).append('/').append(Command.instead(s, java.util.Arrays.asList("Farhan", "Nadia", "Rani Putri"))).append('/').append(Command.reworded(s)).append(Ears.tidy(s)).append(Ears.names(java.util.Arrays.asList(s), java.util.Arrays.asList("My Files"), java.util.Arrays.asList("Zo\u00eb")));
         } catch (Throwable e) { b.append(" CRASH ").append(e.getClass().getSimpleName()); }
         return b.toString();
     }
@@ -60,8 +68,21 @@ public class Rig extends BroadcastReceiver {
         JarvisService j = JarvisService.on;
         if (j == null) { out("not running"); return; }
         Log.clear();
+        if (s.startsWith("~")) { // a recording of a real voice, through its own ears
+            Mind.box(c).edit().putBoolean("earsHere", true).commit(); Ears.play = new File(c.getExternalFilesDir(null), s.substring(1).trim());
+            since = System.currentTimeMillis(); if (!j.busy()) j.wake(); else j.interrupt(); voice(c, s, 0); return;
+        }
+        Ears.play = null; Mind.box(c).edit().putBoolean("earsHere", false).commit();
         if (!j.asking() && RigEar.now == null) j.wake();
         since = System.currentTimeMillis(); say(c, s, 0);
+    }
+
+    private static void voice(Context c, String s, int still) {
+        ui.postDelayed(() -> {
+            JarvisService j = JarvisService.on; long t = System.currentTimeMillis() - since; boolean rest = j == null || !j.busy() || Log.all().contains("You said") && (j.asking() || !j.working());
+            if (t < 900000 && (!rest || still < 8)) { voice(c, s, rest ? still + 1 : 0); return; }
+            out("### " + s + "   (" + t / 1000 + " s, now in " + (Hands.on == null ? "no hands" : Hands.on.app()) + (j != null && j.asking() ? ", ASKING" : "") + ")"); for (String x : Log.all().split("\n")) if (!x.isEmpty()) out("   " + x); next(c);
+        }, 500);
     }
 
     private static void say(Context c, String s, int tries) {

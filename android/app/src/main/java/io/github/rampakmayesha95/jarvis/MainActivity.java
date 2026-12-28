@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
         focus();
         chats();
         mind();
-        brain();
+        ears(); brain();
         takeover();
         sound();
         head("Try it");
@@ -248,6 +248,33 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("Who may come through?").setMultiChoiceItems(show, tick, (d, i, y) -> Chats.choose(b, names[i], y)).setPositiveButton("Done", (d, w) -> draw()).show();
         });
         if (sum > 0) add(a, "Clear the count", false, () -> { Chats.clear(this); draw(); });
+    }
+
+    /** Its own ears, which run on the tablet. */
+    private void ears() {
+        head("Its own ears");
+        LinearLayout p = Look.panel(this); p.setOrientation(LinearLayout.VERTICAL);
+        android.content.SharedPreferences box = Mind.box(this);
+        LinearLayout a = new LinearLayout(this); a.setPadding(0, Look.dp(this, 12), 0, 0);
+        boolean here = Ears.here(this), on = box.getBoolean("ears", true), going = box.getLong("earsFetch", -1) >= 0;
+        p.addView(set(Look.text(this, 15, Look.INK), !here ? "Give Jarvis better ears" : on ? "It listens with its own ears" : "Its own ears are off"));
+        TextView now = Look.text(this, 13, Look.SOFT); now.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE); p.addView(now);
+        if (here) {
+            now.setText(!Ears.trouble.isEmpty() ? Ears.trouble : !box.getString("speak", "en-US").startsWith("en") ? "They only know English, so the tablet's speech service is listening while you use Indonesian." : "They know the names on your screen and in your contacts, and no sound leaves this tablet." + (Ears.took > 0 ? String.format(java.util.Locale.US, " The last sentence took %.1f s.", Ears.took) : ""));
+            add(a, on ? "Turn off" : "Turn on", !on, () -> { Ears.trouble = ""; box.edit().putBoolean("ears", !on).remove("earsTrying").apply(); if (on) new Thread(Ears::close).start(); draw(); });
+            add(a, "Delete them", false, () -> new AlertDialog.Builder(this).setTitle("Delete its ears?").setMessage("This frees 650 MB. You can download them again later.").setPositiveButton("Delete", (d, w) -> new Thread(() -> { Ears.delete(this); runOnUiThread(this::draw); }).start()).setNegativeButton("Keep them", null).show());
+        } else if (going) { followEars(now); add(a, "Stop the download", false, () -> { Ears.cancel(this); draw(); }); }
+        else {
+            String no = Ears.unfit(this);
+            now.setText(!no.isEmpty() ? no : (Ears.trouble.isEmpty() ? "" : Ears.trouble + " ") + "A free 650 MB download over Wi-Fi, once. It hears English and names much better than the tablet does, and works without internet.");
+            if (no.isEmpty()) add(a, "Download them", true, () -> { Ears.download(this); draw(); });
+        }
+        p.addView(a); page.addView(p);
+    }
+    private void followEars(TextView now) {
+        now.setText(Ears.progress(this, () -> runOnUiThread(() -> { if (!isDestroyed()) draw(); })));
+        if (Mind.box(this).getLong("earsFetch", -1) < 0) { draw(); return; }
+        now.postDelayed(() -> { if (now.isAttachedToWindow()) followEars(now); }, 1500);
     }
 
     /** Its own brain, which runs on the tablet. */

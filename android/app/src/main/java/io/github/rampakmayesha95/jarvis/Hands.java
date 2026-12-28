@@ -349,6 +349,26 @@ public class Hands extends AccessibilityService {
         return "";
     }
 
+    /** Who the open chat is with, whatever name you said. Empty when that can't be seen. */
+    String chatWith() {
+        AccessibilityNodeInfo f = writing(), r = screen(), best = null;
+        if (f == null || r == null) return "";
+        Rect m = box(f), whole = box(r);
+        for (AccessibilityNodeInfo n : all()) {
+            CharSequence c = n.getText(); Rect b = box(n);
+            if (c == null || c.toString().trim().isEmpty() || n.isEditable() || b.top >= whole.top + whole.height() * .14 || b.right <= m.left || b.bottom >= m.top) continue;
+            if (String.valueOf(n.getViewIdResourceName()).endsWith("contact_name")) return c.toString().trim();
+            if (best == null || b.top < box(best).top - 4 || Math.abs(b.top - box(best).top) <= 4 && b.left < box(best).left) best = n;
+        }
+        return best == null ? "" : best.getText().toString().trim();
+    }
+
+    /** What is written in the message box and not sent yet. */
+    String draft() { AccessibilityNodeInfo f = writing(); if (f == null || android.os.Build.VERSION.SDK_INT >= 26 && f.isShowingHintText()) return ""; CharSequence c = f.getText(); String t = c == null ? "" : c.toString().trim(); return t.equals(String.valueOf(f.getHintText())) || t.equals("Message") || t.equals("Pesan") ? "" : t; }
+
+    /** Whether a chat with exactly this name is in the list or open. */
+    boolean chatHere(String who) { String w = Command.plain(who); if (!Calls.WHATSAPP.equals(app())) return false; AccessibilityNodeInfo n = chatRow(who); if (n == null) return false; CharSequence c = n.getText() != null ? n.getText() : n.getContentDescription(); return Command.plain(String.valueOf(c)).equals(w); }
+
     /** The box where a chat message goes. Never a search box. */
     AccessibilityNodeInfo writing() { AccessibilityNodeInfo f = field("message"); return f != null && (named(f, "message") || named(f, "pesan") || String.valueOf(f.getViewIdResourceName()).endsWith(":id/entry")) ? f : null; }
 
@@ -365,6 +385,18 @@ public class Hands extends AccessibilityService {
             if (v > top) { top = v; best = n; }
         }
         return best;
+    }
+
+    /** The names in the chat list, without the messages under them. */
+    List<String> chats() {
+        List<String> l = new ArrayList<>(); if (!Calls.WHATSAPP.equals(app())) return l; AccessibilityNodeInfo f = writing(); int edge = f == null ? Integer.MAX_VALUE : box(f).left; // the open chat is to the right of the list on a wide screen
+        for (AccessibilityNodeInfo n : all()) {
+            CharSequence c = n.getText(); if (c == null || n.isEditable() || c.length() > 60 || box(n).left >= edge) continue;
+            AccessibilityNodeInfo row = n; while (row != null && !row.isClickable()) row = row.getParent();
+            if (row != null && row != n && box(n).top <= box(row).top + box(row).height() * .45) l.add(c.toString());
+        }
+        String open = chatWith(); if (!open.isEmpty()) l.add(open);
+        return l;
     }
 
     int boxes() { int n = 0; for (AccessibilityNodeInfo x : all()) if (canType(x)) n++; return n; }
