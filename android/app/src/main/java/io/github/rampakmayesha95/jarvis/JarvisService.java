@@ -129,7 +129,7 @@ public class JarvisService extends Service {
     private Notification note() {
         NotificationManager m = getSystemService(NotificationManager.class);
         m.createNotificationChannel(new NotificationChannel("ear", "Hey Jarvis", NotificationManager.IMPORTANCE_LOW));
-        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE), talk = PendingIntent.getService(this, 1, new Intent(this, JarvisService.class).setAction(TALK), PendingIntent.FLAG_IMMUTABLE), off = PendingIntent.getService(this, 2, new Intent(this, JarvisService.class).setAction(OFF), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, Tools.class), PendingIntent.FLAG_IMMUTABLE), talk = PendingIntent.getService(this, 1, new Intent(this, JarvisService.class).setAction(TALK), PendingIntent.FLAG_IMMUTABLE), off = PendingIntent.getService(this, 2, new Intent(this, JarvisService.class).setAction(OFF), PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, "ear").setSmallIcon(R.drawable.ic_core).setContentTitle(sleeping() ? "Waiting until you charge" : "Say \"Jarvis\"").setContentText(sleeping() ? "The microphone is off. Tap Talk now if you need me" : "Listening on this tablet only").setContentIntent(open).setOngoing(true).setColor(0xFF0B6A94)
             .addAction(new Notification.Action.Builder(null, "Talk now", talk).build()).addAction(new Notification.Action.Builder(null, "Turn off", off).build()).build();
     }

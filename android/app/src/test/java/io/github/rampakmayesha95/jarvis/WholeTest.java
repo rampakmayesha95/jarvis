@@ -1,6 +1,7 @@
 package io.github.rampakmayesha95.jarvis;
 
 import static org.junit.Assert.*;
+import android.app.Activity;
 import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.Context;
@@ -75,7 +76,7 @@ public class WholeTest {
     @Test public void disconnectingForgets() throws Exception { join(); Spectrum.check(c); assertNotNull(c.getSystemService(android.app.job.JobScheduler.class).getPendingJob(41)); Spectrum.disconnect(c); assertFalse(Spectrum.connected(c)); assertEquals(0, Spectrum.due(c).size()); assertNull(c.getSystemService(android.app.job.JobScheduler.class).getPendingJob(41)); assertTrue(Spectrum.words(c).contains("not connected")); }
 
     @Test public void deadlinesAndRemindersInOneList() throws Exception {
-        join(); Spectrum.check(c); Remind.add(c, "Call mum", ZonedDateTime.now().plusHours(2), ""); List<Coming> l = Coming.list(c); assertEquals("Call mum", l.get(0).text); assertEquals("ER diagram", l.get(1).text); assertEquals(2, Wall.soon(c)); assertEquals("1 h", MainActivity.soon(System.currentTimeMillis() + 119 * 60000)); assertEquals("", MainActivity.soon(System.currentTimeMillis() + 72 * 3600000L)); Remind.remove(c, Remind.all(c).get(0).id);
+        join(); Spectrum.check(c); Remind.add(c, "Call mum", ZonedDateTime.now().plusHours(2), ""); List<Coming> l = Coming.list(c); assertEquals("Call mum", l.get(0).text); assertEquals("ER diagram", l.get(1).text); assertEquals(2, Wall.soon(c)); assertEquals("1 h", Tools.soon(System.currentTimeMillis() + 119 * 60000)); assertEquals("", Tools.soon(System.currentTimeMillis() + 72 * 3600000L)); Remind.remove(c, Remind.all(c).get(0).id);
     }
 
     @Test public void aTaskFromAPictureIsNeverGuessed() {
@@ -93,5 +94,18 @@ public class WholeTest {
     @Test public void theFloatingButtonOnlyShowsWhenItMay() { Mind.box(c).edit().putBoolean("bubble", true).commit(); org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false); assertFalse(Bubble.wanted(c)); org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(true); assertTrue(Bubble.wanted(c)); Bubble.fresh(c); Mind.box(c).edit().putBoolean("bubble", false).commit(); assertFalse(Bubble.wanted(c)); Bubble.fresh(c); }
 
     /** Every page opens, and Back always ends at home. */
-    @Test public void everyPageOpens() { for (String p : Look.PAGES) { MainActivity a = org.robolectric.Robolectric.buildActivity(MainActivity.class, new Intent().putExtra("page", p)).setup().get(); a.onBackPressed(); assertFalse(p, a.isFinishing()); a.onBackPressed(); assertTrue(p, a.isFinishing()); } }
+    private Intent last(Activity a) { Intent i = null, n; while ((n = Shadows.shadowOf(a).getNextStartedActivity()) != null) i = n; return i; }
+    @Test public void theIconOpensTheHub() {
+        org.robolectric.android.controller.ActivityController<MainActivity> a = org.robolectric.Robolectric.buildActivity(MainActivity.class, new Intent(Intent.ACTION_MAIN)).setup(); Intent i = last(a.get());
+        assertEquals("https://rampakmayesha95.github.io/jarvis/?app", i.getDataString()); assertEquals("in the app's own window", 0, i.getFlags() & Intent.FLAG_ACTIVITY_NEW_TASK); assertFalse(a.get().isFinishing());
+        a.pause().stop().restart().start(); assertTrue("Back leaves, it never gets stuck on an empty page", a.get().isFinishing());
+        a = org.robolectric.Robolectric.buildActivity(MainActivity.class, MainActivity.to(c, Hub.task("Read 4/5 & #2", "2026-12-30 17:00"))).setup(); assertEquals("https://rampakmayesha95.github.io/jarvis/?app#add/Read%204%2F5%20%26%20%232/2026-12-30%2017%3A00", last(a.get()).getDataString());
+    }
+    @Test public void theToolsInTheHubOpen() {
+        for (String[] x : new String[][]{{"reminders", "Reminders"}, {"focus", "Focus"}, {"camera", "Camera"}, {"home", "Home"}, {"work-mode", "Work mode"}, {"<odd>", "Home"}}) assertEquals(x[1], Gate.page(x[0]));
+        Gate g = org.robolectric.Robolectric.buildActivity(Gate.class, new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("jarvis-app://reminders"))).setup().get(); Intent i = last(g); assertEquals("Reminders", i.getStringExtra("page")); assertTrue(i.getComponent().getClassName().endsWith(".Tools")); assertTrue(g.isFinishing());
+        Tools r = org.robolectric.Robolectric.buildActivity(Tools.class, i).setup().get(); r.onBackPressed(); assertTrue("one Back from a page you opened in the hub", r.isFinishing()); assertTrue(last(r).getComponent().getClassName().endsWith(".MainActivity"));
+        Tools t = org.robolectric.Robolectric.buildActivity(Tools.class, new Intent()).setup().get(); t.onBackPressed(); assertTrue(last(t).getComponent().getClassName().endsWith(".MainActivity")); assertTrue(t.isFinishing());
+    }
+    @Test public void everyPageOpens() { for (String p : Look.PAGES) { Tools a = org.robolectric.Robolectric.buildActivity(Tools.class, new Intent().putExtra("page", p)).setup().get(); a.onBackPressed(); assertFalse(p, a.isFinishing()); a.onBackPressed(); assertTrue(p, a.isFinishing()); } }
 }

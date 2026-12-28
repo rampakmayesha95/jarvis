@@ -23,7 +23,7 @@ public class ScreenTest {
     }
     private void shot(String name) throws Exception { shot(name, "Home"); }
     private void shot(String name, String page) throws Exception {
-        MainActivity a = Robolectric.buildActivity(MainActivity.class, new android.content.Intent().putExtra("page", page)).setup().get();
+        Tools a = Robolectric.buildActivity(Tools.class, new android.content.Intent().putExtra("page", page)).setup().get();
         Log.add("Waiting for \"Hey Jarvis\"");
         View v = a.getWindow().getDecorView();
         assertNull("listening is off until you turn it on", JarvisService.on);

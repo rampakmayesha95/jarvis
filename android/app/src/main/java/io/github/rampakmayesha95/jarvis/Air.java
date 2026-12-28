@@ -62,7 +62,7 @@ public class Air extends Service implements LifecycleOwner {
     private Notification note() {
         NotificationManager m = getSystemService(NotificationManager.class); m.createNotificationChannel(new NotificationChannel("air", "Hand control", NotificationManager.IMPORTANCE_LOW));
         PendingIntent off = PendingIntent.getService(this, 4, new Intent(this, Air.class).setAction(OFF), PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, "air").setSmallIcon(R.drawable.ic_core).setColor(0xFF0B6A94).setContentTitle("Hand control is on").setContentText("Point to move, pinch to tap, wave to scroll").setOngoing(true).setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).addAction(new Notification.Action.Builder(null, "Turn off", off).build()).build();
+        return new Notification.Builder(this, "air").setSmallIcon(R.drawable.ic_core).setColor(0xFF0B6A94).setContentTitle("Hand control is on").setContentText("Point to move, pinch to tap, wave to scroll").setOngoing(true).setContentIntent(PendingIntent.getActivity(this, 0, new Intent(this, Tools.class), PendingIntent.FLAG_IMMUTABLE)).addAction(new Notification.Action.Builder(null, "Turn off", off).build()).build();
     }
 
     static HandLandmarker finder(Context c, com.google.mediapipe.tasks.core.Delegate chip) {

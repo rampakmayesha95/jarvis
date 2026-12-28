@@ -15,7 +15,7 @@ final class Work {
     /** Starts it and gives back what to tell you. */
     static String start(Context c) {
         String p = app(c); Intent i = p.isEmpty() ? null : c.getPackageManager().getLaunchIntentForPackage(p);
-        if (i == null) return p.isEmpty() ? "Choose your work app first. It's under Work mode in the Jarvis app." : "Your work app is gone. Choose another one in the Jarvis app.";
+        if (i == null) return p.isEmpty() ? "Choose your work app first. Open Jarvis, then Tablet tools, then Work mode." : "Your work app is gone. Choose another one in Tablet tools, under Work mode.";
         if (Focus.blocked(c).contains(p)) { SharedPreferences b = Mind.box(c); java.util.Set<String> s = Focus.blocked(c); s.remove(p); b.edit().putStringSet("distracting", s).commit(); } // or the focus timer would close it
         try { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (RuntimeException e) { return "Android didn't let me open it."; }
         new Handler(Looper.getMainLooper()).postDelayed(() -> Hub.open(c, "today", true), 900);

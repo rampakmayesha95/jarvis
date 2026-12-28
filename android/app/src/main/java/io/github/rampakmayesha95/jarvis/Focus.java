@@ -34,7 +34,7 @@ public class Focus extends BroadcastReceiver {
     private static NotificationManager notes(Context c) { NotificationManager m = c.getSystemService(NotificationManager.class); m.createNotificationChannel(new NotificationChannel("focus", "Focus timer", NotificationManager.IMPORTANCE_LOW)); m.createNotificationChannel(new NotificationChannel("focus_over", "Focus is over", NotificationManager.IMPORTANCE_HIGH)); return m; }
     private static void note(Context c, long t) {
         notes(c).notify(NOTE, new Notification.Builder(c, "focus").setSmallIcon(R.drawable.ic_core).setColor(0xFF0B6A94).setContentTitle("Focus").setContentText("Time left").setWhen(t).setShowWhen(true).setUsesChronometer(true).setChronometerCountDown(true).setOngoing(true)
-            .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).addAction(new Notification.Action.Builder(null, "End focus", to(c, STOP)).build()).build());
+            .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, Tools.class), PendingIntent.FLAG_IMMUTABLE)).addAction(new Notification.Action.Builder(null, "End focus", to(c, STOP)).build()).build());
     }
 
     @Override public void onReceive(Context c, Intent i) {

@@ -174,7 +174,7 @@ public class Spectrum extends BroadcastReceiver {
     }
     private static void note(Context c, int id, String title, String text, String url, boolean loud) {
         NotificationManager m = c.getSystemService(NotificationManager.class); m.createNotificationChannel(new NotificationChannel("spectrum", "Spectrum news", NotificationManager.IMPORTANCE_DEFAULT)); m.createNotificationChannel(new NotificationChannel("due", "Deadlines coming up", NotificationManager.IMPORTANCE_HIGH));
-        Intent open = url.startsWith(site + "/") ? new Intent(Intent.ACTION_VIEW, Uri.parse(url)) : new Intent(c, MainActivity.class);
+        Intent open = url.startsWith(site + "/") ? new Intent(Intent.ACTION_VIEW, Uri.parse(url)) : new Intent(c, Tools.class);
         m.notify(id, new Notification.Builder(c, loud ? "due" : "spectrum").setSmallIcon(R.drawable.ic_core).setColor(0xFF0B6A94).setContentTitle(title).setContentText(text).setStyle(new Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(PendingIntent.getActivity(c, id, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT)).build());
         Log.add("Spectrum: " + title);
     }

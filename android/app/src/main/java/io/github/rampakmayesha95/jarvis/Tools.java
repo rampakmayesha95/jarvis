@@ -27,8 +27,8 @@ import java.util.ArrayDeque;
 import java.util.List;
 
 /** The home screen, and a page for each setting. */
-public class MainActivity extends Activity {
-    private LinearLayout page; private ScrollView scroll; private String at = "Home"; private final ArrayDeque<String> back = new ArrayDeque<>(); private boolean first, checking; private String said = "";
+public class Tools extends Activity {
+    private LinearLayout page; private ScrollView scroll; private String at = "Home"; private final ArrayDeque<String> back = new ArrayDeque<>(); private boolean first, checking, straight; private String said = ""; // straight: you came from the hub to this one page
     private TextView log;
     private android.speech.tts.TextToSpeech voice;
 
@@ -41,15 +41,18 @@ public class MainActivity extends Activity {
         s.addView(page, new ScrollView.LayoutParams(-1, -2));
         s.setOnApplyWindowInsetsListener((v, in) -> { if (Build.VERSION.SDK_INT >= 30) { android.graphics.Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()); v.setPadding(i.left, i.top, i.right, i.bottom); } return in; });
         setContentView(s);
-        if (b != null) at = b.getString("at", "Home"); else came(getIntent());
+        if (b != null) { at = b.getString("at", "Home"); straight = b.getBoolean("straight"); } else came(getIntent());
     }
-    @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putString("at", at); }
+    @Override protected void onSaveInstanceState(Bundle b) { super.onSaveInstanceState(b); b.putString("at", at); b.putBoolean("straight", straight); }
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); setIntent(i); came(i); if (Look.PAGES.contains(at) || at.equals("Home")) draw(); }
     private void came(Intent i) {
-        String p = i.getStringExtra("page"); if (p != null && Look.PAGES.contains(p)) { back.clear(); at = p; }
-        if (i.getData() != null && "jarvis".equals(i.getData().getScheme())) { String l = i.getDataString(); i.setData(null); back.clear(); at = "Spectrum"; connect(l); }
+        String p = i.getStringExtra("page"); if (p != null && (Look.PAGES.contains(p) || p.equals("Home"))) { back.clear(); at = p; said = ""; straight = i.getBooleanExtra("straight", false); }
+        if (i.getBooleanExtra("nohub", false)) { i.removeExtra("nohub"); android.widget.Toast.makeText(this, "I found no browser to open your hub with. Install or turn on Chrome.", android.widget.Toast.LENGTH_LONG).show(); }
+        if (i.getData() != null && "jarvis".equals(i.getData().getScheme())) { String l = i.getDataString(); i.setData(null); back.clear(); at = "Spectrum"; straight = false; connect(l); }
     }
-    @SuppressWarnings("deprecation") @Override public void onBackPressed() { if (at.equals("Home")) super.onBackPressed(); else { at = back.isEmpty() ? "Home" : back.pop(); said = ""; draw(); scroll.scrollTo(0, 0); } }
+    @SuppressWarnings("deprecation") @Override public void onBackPressed() { if (at.equals("Home") || back.isEmpty() && straight) hub(); else { at = back.isEmpty() ? "Home" : back.pop(); said = ""; draw(); scroll.scrollTo(0, 0); } }
+    /** Back to your hub, the way you left it. */
+    private void hub() { Hub.open(this, ""); finishAndRemoveTask(); }
     private void go(String p) { back.push(at); at = p; said = ""; draw(); scroll.scrollTo(0, 0); }
 
     @Override protected void onResume() { super.onResume(); draw(); Log.changed = () -> { if (log != null) log.setText(Log.all()); }; }
@@ -64,7 +67,7 @@ public class MainActivity extends Activity {
         page.removeAllViews(); log = null; first = true; float wide = getResources().getDisplayMetrics().widthPixels / getResources().getDisplayMetrics().density; boolean two = at.equals("Home") && wide >= 900;
         int side = Math.max(dp(20), (getResources().getDisplayMetrics().widthPixels - dp(two ? 1040 : 640)) / 2); page.setPadding(side, dp(24), side, dp(40));
         if (at.equals("Home")) { home(two); return; }
-        LinearLayout b = new LinearLayout(this); add(b, at.equals("Settings") || back.isEmpty() ? "Home" : back.peek(), false, this::onBackPressed); page.addView(b); page.setPadding(side, dp(16), side, dp(40));
+        LinearLayout b = new LinearLayout(this); String to = back.isEmpty() ? straight ? "My hub" : "Home" : back.peek(); add(b, to.equals("Home") ? "Tablet tools" : to, false, this::onBackPressed); page.addView(b); page.setPadding(side, dp(16), side, dp(40));
         switch (at) {
             case "Settings": settings(); break; case "Reminders": reminders(); break; case "Focus": focus(); break; case "Work mode": work(); break; case "Spectrum": spectrum(); break;
             case "Listening": listening(); break; case "Permissions": permissions(); break; case "Floating button": bubble(); break; case "Wallpaper": wall(); break; case "Camera": camera(); break; case "Hand control": air(); break; case "Takeover": takeover(); break;
@@ -84,7 +87,8 @@ public class MainActivity extends Activity {
         CoreView core = new CoreView(this); int size = dp(two ? 208 : 116); core.setContentDescription("Talk to Jarvis"); core.setClickable(true); core.setFocusable(true); core.setOnClickListener(v -> talk()); LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(size, size); if (two) { cp.leftMargin = -dp(14); cp.bottomMargin = dp(18); } else cp.rightMargin = dp(18); top.addView(core, cp);
         LinearLayout w = column(); w.addView(set(Look.text(this, 26, Look.INK), hello)); TextView st = Look.text(this, 15, Look.SOFT); st.setPadding(0, dp(4), 0, 0); st.setLineSpacing(0, 1.2f);
         st.setText(!mic ? "Tap the core and allow the microphone to start." : !on ? "Tap the core to talk. The microphone is off until you do." : Mind.box(this).getBoolean("charging", false) && !getSystemService(android.os.BatteryManager.class).isCharging() ? "Waiting until you charge. Tap the core to talk now." : "Say \u201cJarvis\u201d, or tap the core."); w.addView(st); top.addView(w, new LinearLayout.LayoutParams(two ? -1 : 0, -2, two ? 0 : 1)); page.addView(top);
-        LinearLayout go = new LinearLayout(this); go.setPadding(0, dp(18), 0, 0); add(go, on ? "Turn off Hey Jarvis" : "Turn on Hey Jarvis", !on, this::hey); add(go, "Settings", false, () -> go("Settings")); page.addView(go);
+        LinearLayout go = new LinearLayout(this); go.setPadding(0, dp(18), 0, 0); add(go, "Open my hub", true, this::hub); add(go, "Settings", false, () -> go("Settings")); page.addView(go);
+        LinearLayout sw = new LinearLayout(this); sw.setPadding(0, dp(10), 0, 0); add(sw, on ? "Turn off Hey Jarvis" : "Turn on Hey Jarvis", false, this::hey); page.addView(sw);
         java.util.List<String[]> todo = new java.util.ArrayList<>();
         if (!key) todo.add(new String[]{"Add your free Gemini key", "So Jarvis can think, not only follow fixed phrases", "Gemini"});
         if (!Settings.canDrawOverlays(this) || !mic) todo.add(new String[]{"Finish setting up", "Jarvis is missing a permission it needs", "Permissions"}); else if (BuildConfig.HANDS && Hands.on == null) todo.add(new String[]{"Turn on Jarvis hands", "Android switches this off after some updates", "Permissions"});
@@ -95,8 +99,6 @@ public class MainActivity extends Activity {
         if (l.isEmpty()) quiet(Spectrum.connected(this) ? "Nothing due and nothing to remember." : "Say \u201cJarvis, remind me to call mum tomorrow at 9\u201d.");
         for (int i = 0; i < l.size() && i < 5; i++) { Coming x = l.get(i); line(x.text, When.say(x.when(), now) + (x.from.isEmpty() ? "" : ", " + x.from), soon(x.at), x.due == null ? () -> go("Reminders") : () -> open(x.due.url)); }
         LinearLayout more = new LinearLayout(this); more.setPadding(0, dp(12), 0, 0); add(more, "Reminders", false, () -> go("Reminders")); add(more, "Spectrum", false, () -> go("Spectrum")); page.addView(more);
-
-        head("My hub"); Flow hub = new Flow(this); String[][] h = {{"Today", "today"}, {"Projects", "projects"}, {"Internships", "internships"}, {"Coursework", "spectrum"}, {"Files", "files"}, {"Ask", "ask"}, {"Learn", "learn"}}; for (String[] x : h) chip(hub, x[0], () -> Hub.open(this, x[1])); page.addView(hub);
 
         head("Do something"); int left = Focus.left(this); String wa = Work.label(this);
         line("Work mode", wa.isEmpty() ? "Choose your work app once, then one tap opens it beside your hub" : wa + " and your hub side by side, focus for " + Work.minutes(this) + " minutes", "", () -> { if (Work.label(this).isEmpty()) go("Work mode"); else bismillah(() -> { android.widget.Toast.makeText(this, Work.start(this), android.widget.Toast.LENGTH_LONG).show(); }); });

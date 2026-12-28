@@ -57,7 +57,7 @@ public class Remind extends BroadcastReceiver {
         PendingIntent later = PendingIntent.getBroadcast(c, -x.id, new Intent(c, Remind.class).setAction(LATER).putExtra("id", x.id).putExtra("text", x.text), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE), done = to(c, DONE, x.id, x.id + 1_000_000);
         ZonedDateTime now = ZonedDateTime.now();
         m.notify(x.id, new Notification.Builder(c, "remind").setSmallIcon(R.drawable.ic_core).setColor(0xFF0B6A94).setContentTitle(x.text).setContentText(late ? "This was for " + When.say(x.when(), now) + ", while the tablet was off" : "Your reminder, boss").setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
-            .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE)).addAction(new Notification.Action.Builder(null, "Done", done).build()).addAction(new Notification.Action.Builder(null, "In 10 minutes", later).build()).build());
+            .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, Tools.class), PendingIntent.FLAG_IMMUTABLE)).addAction(new Notification.Action.Builder(null, "Done", done).build()).addAction(new Notification.Action.Builder(null, "In 10 minutes", later).build()).build());
         Log.add("Reminder: " + x.text);
         List<One> l = all(c); l.removeIf(y -> y.id == x.id);
         if (!x.repeat.isEmpty()) { x.at = When.next(x.when(), x.repeat, now).toInstant().toEpochMilli(); l.add(x); ring(c, x); }

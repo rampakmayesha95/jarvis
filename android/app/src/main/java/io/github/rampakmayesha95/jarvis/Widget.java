@@ -23,7 +23,7 @@ public class Widget extends AppWidgetProvider {
         v.setTextViewText(R.id.title, until > 0 ? "Focus until " + java.time.Instant.ofEpochMilli(until).atZone(now.getZone()).format(java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.ENGLISH)) : l.isEmpty() ? "Nothing coming up" : l.size() > 3 ? "Next 3 of " + l.size() : "Coming up");
         v.setTextViewText(R.id.focus, until > 0 ? "End focus" : "Focus 25");
         v.setOnClickPendingIntent(R.id.talk, gate(c, Intent.ACTION_ASSIST, 11)); v.setOnClickPendingIntent(R.id.focus, gate(c, Gate.FOCUS, 12));
-        v.setOnClickPendingIntent(R.id.body, PendingIntent.getActivity(c, 13, new Intent(c, MainActivity.class), PendingIntent.FLAG_IMMUTABLE));
+        v.setOnClickPendingIntent(R.id.body, PendingIntent.getActivity(c, 13, new Intent(c, Tools.class), PendingIntent.FLAG_IMMUTABLE));
         return v;
     }
     private static PendingIntent gate(Context c, String a, int code) { return PendingIntent.getActivity(c, code, new Intent(c, Gate.class).setAction(a).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT); }

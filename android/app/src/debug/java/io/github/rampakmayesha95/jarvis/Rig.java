@@ -18,7 +18,7 @@ public class Rig extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
         JarvisService.ears = false;
         if (i.hasExtra("spectrum")) { Spectrum.site = i.getStringExtra("spectrum"); out("Spectrum is " + Spectrum.site); return; }
-        if (i.hasExtra("page")) { c.startActivity(new Intent(c, MainActivity.class).putExtra("page", i.getStringExtra("page")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; }
+        if (i.hasExtra("page")) { c.startActivity(new Intent(c, Tools.class).putExtra("page", i.getStringExtra("page")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; }
         if (i.hasExtra("put")) { String[] p = i.getStringExtra("put").split("="); android.content.SharedPreferences.Editor e = Mind.box(c).edit(); if (p[1].matches("true|false")) e.putBoolean(p[0], p[1].equals("true")); else e.putString(p[0], p[1]); e.commit(); Bubble.fresh(c); return; }
         if (i.hasExtra("photo")) { long t = System.currentTimeMillis(); if (Eye.sight == null) { out("PHOTO no camera page"); return; } out("PHOTO asked"); Eye.sight.accept(p -> { try { Files.write(new File(c.getExternalFilesDir(null), "photo.jpg").toPath(), android.util.Base64.decode(p, 0)); } catch (Exception e) { out("PHOTO FAILED " + e); } out("PHOTO " + p.length() + " letters in " + (System.currentTimeMillis() - t) + " ms, main thread " + (Looper.myLooper() == Looper.getMainLooper())); }); return; }
         if (i.hasExtra("share")) { // shares a picture to Jarvis the way another app does
