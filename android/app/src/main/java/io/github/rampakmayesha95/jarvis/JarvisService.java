@@ -85,6 +85,7 @@ public class JarvisService extends Service {
         super.onCreate();
         on = this;
         mind = new Mind(this);
+        android.content.IntentFilter plug = new android.content.IntentFilter(Intent.ACTION_POWER_CONNECTED); plug.addAction(Intent.ACTION_POWER_DISCONNECTED); registerReceiver(power, plug);
         voice = new TextToSpeech(this, s -> { voiceReady = s == TextToSpeech.SUCCESS; if (voiceReady) newVoice(); Log.add(voiceReady ? "Voice ready" : "This tablet has no voice for speaking"); }, Voices.ENGINE);
         voice.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) { }
@@ -102,12 +103,13 @@ public class JarvisService extends Service {
         try {
             if (Build.VERSION.SDK_INT >= 30) startForeground(1, note(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE); else startForeground(1, note());
         } catch (RuntimeException e) { Log.add("Android did not allow the microphone: " + e.getClass().getSimpleName()); stopSelf(); return START_NOT_STICKY; }
-        if (TALK.equals(a)) { if (busy) interrupt(); else wake(); quoted = i.getStringExtra("quote"); if (quoted != null && line != null) line.setText("What should I do with this text, boss?"); } else { wakeOn = true; rest(); }
+        if (TALK.equals(a)) { if (busy) interrupt(); else wake(); quoted = i.getStringExtra("quote"); if (quoted != null && line != null) line.setText("What should I do with this text, boss?"); String s = i.getStringExtra("shown"), w = i.getStringExtra("say"); if (s != null) shown = s; if (w != null) { turn++; hush(); lastSaid = w; if (Mind.ready(this)) think(w); else say("I need your Gemini key for that.", this::more); } } else { wakeOn = true; rest(); }
         Tile.fresh(this);
         return START_NOT_STICKY;
     }
 
     @Override public void onDestroy() {
+        try { unregisterReceiver(power); } catch (IllegalArgumentException ignored) { }
         on = null; wakeOn = false; turn++; endJob(); Tile.fresh(this);
         deaf(); hide();
         if (speech != null) speech.destroy();
@@ -117,11 +119,18 @@ public class JarvisService extends Service {
         super.onDestroy();
     }
 
+    private String shown = ""; // a picture you asked about
+    /** Saves the battery: with this on, it only waits for its name while the tablet is charging. */
+    private boolean sleeping() { android.os.BatteryManager b = getSystemService(android.os.BatteryManager.class); return Mind.box(this).getBoolean("charging", false) && b != null && !b.isCharging(); }
+    private final android.content.BroadcastReceiver power = new android.content.BroadcastReceiver() { @Override public void onReceive(Context c, Intent i) { ui.postDelayed(JarvisService.this::power, 1500); } };
+    /** Also called when you change the switch in the app. */
+    void power() { if (busy || !wakeOn || on != this) return; if (sleeping()) { if (ear != null) { deaf(); Log.add("Not charging, so the microphone is off"); } } else startEar(); getSystemService(NotificationManager.class).notify(1, note()); }
+
     private Notification note() {
         NotificationManager m = getSystemService(NotificationManager.class);
         m.createNotificationChannel(new NotificationChannel("ear", "Hey Jarvis", NotificationManager.IMPORTANCE_LOW));
         PendingIntent open = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE), talk = PendingIntent.getService(this, 1, new Intent(this, JarvisService.class).setAction(TALK), PendingIntent.FLAG_IMMUTABLE), off = PendingIntent.getService(this, 2, new Intent(this, JarvisService.class).setAction(OFF), PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, "ear").setSmallIcon(R.drawable.ic_core).setContentTitle("Say \"Jarvis\"").setContentText("Listening on this tablet only").setContentIntent(open).setOngoing(true).setColor(0xFF0B6A94)
+        return new Notification.Builder(this, "ear").setSmallIcon(R.drawable.ic_core).setContentTitle(sleeping() ? "Waiting until you charge" : "Say \"Jarvis\"").setContentText(sleeping() ? "The microphone is off. Tap Talk now if you need me" : "Listening on this tablet only").setContentIntent(open).setOngoing(true).setColor(0xFF0B6A94)
             .addAction(new Notification.Action.Builder(null, "Talk now", talk).build()).addAction(new Notification.Action.Builder(null, "Turn off", off).build()).build();
     }
 
@@ -136,7 +145,7 @@ public class JarvisService extends Service {
     }
 
     private void startEar() {
-        if (ear != null || !ears) return;
+        if (ear != null || !ears || !busy && sleeping()) return;
         Thread t = new Thread(this::listen, "ear");
         ear = t;
         t.start();
@@ -416,6 +425,11 @@ public class JarvisService extends Service {
         if (f == -2) { int n = Focus.left(this); say(n == 0 ? "You're not in focus right now." : n + (n == 1 ? " minute left." : " minutes left."), this::more); return; }
         if (f == 0) { boolean was = Focus.until(this) > 0; Focus.stop(this); say(was ? "Focus is over." : "You weren't in focus.", this::more); return; }
         if (f > 0) { say(Focus.start(this, f), this::rest); return; }
+        String p = Command.plain(s);
+        if (p.matches("(start |turn on |open )?(work mode|mode kerja)( on)?")) { say(Work.start(this), this::rest); return; }
+        if (p.matches("(turn (on|off) )?(the )?hand (control|tracking)( (on|off))?")) { boolean want = !p.contains("off"); if (want == (Air.on != null)) { say(want ? "It's on already." : "It's off already.", this::more); return; } start(new Intent(this, Gate.class).setAction(Gate.AIR).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); more(); return; }
+        if (Eye.sight == null && p.matches("(what s|what is|whats|what are|show|read|any|do i have( any)?|apa( aja| saja)?|ada)?( my| me my| the)? ?(next |upcoming )?(deadlines?|due|due (soon|next|this week)|tenggat|deadline (ku|aku))( coming up| soon| apa( aja| saja)?)?")) { say(Spectrum.spoken(this), this::more); return; }
+        if (Eye.sight != null && quoted == null && which == null && Mind.ready(this) && c.kind != Command.Kind.STOP && c.kind != Command.Kind.WAIT && c.kind != Command.Kind.HOME && c.kind != Command.Kind.BACK) { think(s); return; } // you are pointing the camera at something, so it is about that
         if (quoted != null && c.kind != Command.Kind.STOP && c.kind != Command.Kind.WAIT) { about(s); return; }
         if (which == null && Hands.on != null && app("WhatsApp") != null) { String[] l = Command.letter(s, people()); if (l != null) { write(l[0], l[1]); return; } }
         String to = which != null ? null : Command.friend(s);
@@ -1005,20 +1019,22 @@ public class JarvisService extends Service {
     }
 
     private void ask(String said, Ahead a) {
-        boolean see = Hands.on != null && Mind.box(this).getBoolean("takeover", false), could = Hands.on != null && !see;
+        java.util.function.Consumer<java.util.function.Consumer<String>> sight = Eye.sight; String given = shown; shown = "";
+        boolean pic = sight != null || !given.isEmpty(), see = !pic && Hands.on != null && Mind.box(this).getBoolean("takeover", false), could = !pic && Hands.on != null && !see;
         boolean canSee = see && Hands.on.screen() != null, about = said.matches("(?is).*\\b(this|these|here|screen|see|look|page|picture|photo|video|ini|layar|gambar|lihat|halaman)\\b.*"), question = said.matches("(?is)(what|who|why|how|when|where|which|is|are|do (you|i|we|they)|does|did|should|explain|tell|teach|apa|siapa|kenapa|gimana|bagaimana|kapan|di ?mana|jelaskan)\\b.*");
         String where = canSee ? "\n(They are in " + appName(Hands.on.app()) + " now.)" : "", screen = canSee ? "\n" + Hands.on.look() : ""; // saves Gemini from having to ask for it. A plain question only gets the words, not the picture
         String people = named(said), doubt = also; boolean again = changed || SystemClock.elapsedRealtime() - thoughtAt < 90000 && Command.unhappy(said, thought); // it got it wrong a moment ago
         java.util.concurrent.CompletableFuture<String> eyes = new java.util.concurrent.CompletableFuture<>();
-        if (screen.isEmpty() || question && !about) eyes.complete(""); else Hands.on.see(eyes::complete);
+        if (sight != null) sight.accept(eyes::complete); else if (pic) eyes.complete(given); else if (screen.isEmpty() || question && !about) eyes.complete(""); else Hands.on.see(eyes::complete);
         StringBuilder text = new StringBuilder(), shown = new StringBuilder();
         boolean[] spoke = {false};
         new Thread(() -> {
             try {
-                String seen = eyes.get(5, TimeUnit.SECONDS);
+                String seen; try { seen = eyes.get(sight != null ? 20 : 5, TimeUnit.SECONDS); } catch (java.util.concurrent.TimeoutException e) { if (sight == null) throw e; Log.add("The camera took too long"); seen = ""; }
                 if (a.go.getNow(0) < 0) return;
+                if (sight != null && seen.isEmpty()) { int mine = a.go.join(); ui.post(() -> { if (mine == job) say("The camera didn't give me a picture. Ask me again?", this::more); }); return; }
                 mind.hard = again; mind.picture = seen; mind.screen = see; mind.couldSee = could;
-                boolean carryOn = mind.think(said + (doubt.isEmpty() ? "" : "\n(The microphone may have it wrong. It also thought: " + doubt + ".)") + people + (Voices.indonesian(said) ? "\n(Answer in Indonesian.)" : "\n(Answer in English.)") + where + screen, t -> { int mine = a.go.join(); ui.post(() -> {
+                boolean carryOn = mind.think(said + (doubt.isEmpty() ? "" : "\n(The microphone may have it wrong. It also thought: " + doubt + ".)") + people + (Voices.indonesian(said) ? "\n(Answer in Indonesian.)" : "\n(Answer in English.)") + (sight != null ? "\n(The picture is what their camera sees right now. They are pointing at it and mean what is in it. If it is too blurry or dark to be sure, say so and tell them how to hold it.)" : pic ? "\n(The picture is the screen they are asking about.)" : "") + where + screen, t -> { int mine = a.go.join(); ui.post(() -> {
                     if (mine != job) return;
                     life = SystemClock.elapsedRealtime();
                     if (!spoke[0]) { spoke[0] = true; Log.add("Thought for " + (System.currentTimeMillis() - a.began) / 100 / 10.0 + " s"); }
@@ -1183,6 +1199,8 @@ public class JarvisService extends Service {
             return w.what.isEmpty() ? "Ask them what to remind them about." : w.at.isBefore(java.time.ZonedDateTime.now()) ? "That time has passed. Ask them for another." : "Saved. Tell them: " + set(w);
         }
         if (name.equals("focus")) { if (a.optInt("minutes", 25) == 0) { Focus.stop(this); return "Focus is over."; } return "Tell them: " + Focus.start(this, a.optInt("minutes", 25)); }
+        if (name.equals("coursework")) return Spectrum.words(this);
+        if (name.equals("work_mode")) return Work.start(this);
         if (name.equals("remember")) return mind.remember(a.optString("fact"));
         if (name.equals("forget")) return mind.forget(a.optString("about"));
         if (name.equals("music")) {
@@ -1234,7 +1252,9 @@ public class JarvisService extends Service {
                 String p = a.optString("page"), w = p.matches("wi-?fi") ? Settings.ACTION_WIFI_SETTINGS : p.equals("bluetooth") ? Settings.ACTION_BLUETOOTH_SETTINGS : p.matches("brightness|display|darkmode") ? Settings.ACTION_DISPLAY_SETTINGS : p.matches("sound|donotdisturb") ? Settings.ACTION_SOUND_SETTINGS : p.equals("battery") ? Intent.ACTION_POWER_USAGE_SUMMARY : p.equals("storage") ? Settings.ACTION_INTERNAL_STORAGE_SETTINGS : p.equals("app") ? Settings.ACTION_APPLICATION_SETTINGS : p.equals("location") ? Settings.ACTION_LOCATION_SOURCE_SETTINGS : p.matches("hotspot|airplanemode") ? Settings.ACTION_WIRELESS_SETTINGS : p.equals("date") ? Settings.ACTION_DATE_SETTINGS : p.equals("accessibility") ? Settings.ACTION_ACCESSIBILITY_SETTINGS : Settings.ACTION_SETTINGS;
                 i = new Intent(w); break;
             }
-            case "open_jarvis": { String p = a.optString("page"); i = new Intent(Intent.ACTION_VIEW, Uri.parse("https://rampakmayesha95.github.io/jarvis/#" + (p.matches("today|projects|internships|ask|spectrum|files|learn") ? p : "today"))); break; }
+            case "look_through_camera": if (!Mind.box(this).getBoolean("eye", false)) return "The camera is off in Jarvis. They can turn it on in the Jarvis app, under Settings, Camera."; return start(new Intent(this, Eye.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) ? "\u0002Point it at something and ask me, boss." : "Android refused.";
+            case "add_task": { String d = a.optString("due").replace('T', ' ').trim(); if (!d.isEmpty() && !d.matches("\\d{4}-\\d{2}-\\d{2}( \\d{2}:\\d{2})?")) return "The date must look like 2026-12-31 or 2026-12-31 14:00."; if (a.optString("title").trim().isEmpty()) return "Ask what the task is."; Hub.open(this, Hub.task(a.optString("title").trim(), d)); return "\u0002It's filled in, boss. Press Add task to save it."; }
+            case "open_jarvis": { String p = a.optString("page"); Hub.open(this, p.matches("today|projects|internships|ask|spectrum|files|learn") ? p : "today"); return "Opened the hub."; }
             default: return "There is no such tool.";
         }
         return start(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) ? "Done." : "No app on this tablet could do it.";
@@ -1263,7 +1283,7 @@ public class JarvisService extends Service {
     private void show(String a, String b) {
         if (panel == null && Settings.canDrawOverlays(this)) {
             float d = getResources().getDisplayMetrics().density;
-            panel = Look.panel(this);
+            panel = Look.panel(this); Bubble.hide(this);
             panel.setOrientation(LinearLayout.VERTICAL);
             LinearLayout top = new LinearLayout(this);
             top.setGravity(Gravity.CENTER_VERTICAL);
@@ -1317,6 +1337,6 @@ public class JarvisService extends Service {
 
     private void hide() {
         if (panel != null) try { ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).removeView(panel); } catch (RuntimeException ignored) { }
-        panel = null; core = null; line = sub = left = right = null;
+        panel = null; core = null; line = sub = left = right = null; CoreView.now = CoreView.IDLE; Bubble.fresh(this);
     }
 }

@@ -15,9 +15,9 @@ public class Hands extends AccessibilityService {
     static Hands on;
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
 
-    @Override protected void onServiceConnected() { on = this; }
+    @Override protected void onServiceConnected() { on = this; Bubble.fresh(this); }
     @Override public void onInterrupt() { }
-    @Override public boolean onUnbind(android.content.Intent i) { on = null; return super.onUnbind(i); }
+    @Override public boolean onUnbind(android.content.Intent i) { on = null; Bubble.fresh(this); return super.onUnbind(i); }
     @Override public void onDestroy() { on = null; super.onDestroy(); }
 
     /** The app in front, or null when it is one Jarvis must stay out of. */
@@ -245,6 +245,7 @@ public class Hands extends AccessibilityService {
         if (way.side()) { p.moveTo(way.on() ? far : near, y); p.lineTo(way.on() ? near : far, y); } else { p.moveTo(x, way.on() ? low : high); p.lineTo(x, way.on() ? high : low); }
         return drag(p);
     }
+
 
     boolean drag(Path p) { return finger(p, 350); }
 
@@ -482,6 +483,9 @@ public class Hands extends AccessibilityService {
         ui.postDelayed(() -> { if (!done[0]) { done[0] = true; Log.add("No picture: too slow"); d.accept(""); } }, 2000);
         shoot(r, 0, whole, once);
     }
+    /** A picture of the app in front without the numbers and without Jarvis's own button in it. */
+    void clean(java.util.function.Consumer<String> d) { Bubble.hide(this); ui.postDelayed(() -> { raw = true; see(p -> { raw = false; Bubble.fresh(this); d.accept(p); }); }, 300); }
+    private volatile boolean raw;
     private void shoot(AccessibilityNodeInfo r, int tries, Rect whole, java.util.function.Consumer<String> d) {
         boolean window = android.os.Build.VERSION.SDK_INT >= 34; // newer Android can leave the pop-up out of the picture
         TakeScreenshotCallback c = new TakeScreenshotCallback() {
@@ -489,7 +493,7 @@ public class Hands extends AccessibilityService {
                 try (android.hardware.HardwareBuffer b = x.getHardwareBuffer()) {
                     android.graphics.Bitmap hard = android.graphics.Bitmap.wrapHardwareBuffer(b, x.getColorSpace()), soft = hard.copy(android.graphics.Bitmap.Config.ARGB_8888, true);
                     pictured = window ? new Rect(whole) : new Rect(0, 0, soft.getWidth(), soft.getHeight());
-                    d.accept(jpeg(mark(soft, pictured, marks)));
+                    d.accept(jpeg(raw ? soft : mark(soft, pictured, marks)));
                 } catch (RuntimeException e) { Log.add("No picture: " + e.getClass().getSimpleName()); d.accept(""); }
             }
             @Override public void onFailure(int why) {

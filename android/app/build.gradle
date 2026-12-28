@@ -4,10 +4,10 @@ android {
     compileSdk 36
     defaultConfig {
         applicationId 'io.github.rampakmayesha95.jarvis'
-        minSdk 26
+        minSdk 28
         targetSdk 35
-        versionCode 11
-        versionName '0.11'
+        versionCode 12
+        versionName '1.0'
         ndk { abiFilters 'arm64-v8a' }
     }
     buildFeatures { buildConfig true }
@@ -21,7 +21,7 @@ android {
     buildTypes { debug { ndk { abiFilters 'x86_64' } }
         release { minifyEnabled false; if (System.getenv('JARVIS_KEY')) signingConfig signingConfigs.release } }
     compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    packaging { jniLibs { useLegacyPackaging true; excludes += 'lib/x86/**' } }
+    packaging { jniLibs { useLegacyPackaging true; excludes += 'lib/x86/**'; excludes += '**/libLiteRtClGlAccelerator.so' } } // the hand library brings that last one. Jarvis's own brain would find it by name and load it, and it is from another version
     androidResources { noCompress 'onnx' }
     testOptions { unitTests { includeAndroidResources true; all { maxHeapSize '2g'; maxParallelForks = 2; if (!System.getenv('REAL')) exclude '**/RealTest*'; if (!System.getenv('LOCAL')) exclude '**/LocalRealTest*'; if (!System.getenv('EARS')) exclude '**/EarsRealTest*'; else systemProperty 'java.library.path', System.getenv('EARS'); systemProperty 'robolectric.graphicsMode', 'NATIVE'; systemProperty 'wavs', System.getenv('WAVS') ?: ''; if (System.getenv('MAVEN_COPY')) systemProperty 'robolectric.dependency.repo.url', System.getenv('MAVEN_COPY'); systemProperty 'shots', System.getenv('SHOTS') ?: '' } } }
 }
@@ -30,6 +30,8 @@ dependencies {
     implementation 'com.google.ai.edge.litertlm:litertlm-android:0.19.1' // runs its own small brain on the tablet
     implementation 'k2-fsa:sherpa-onnx-static-link-onnxruntime:2.0.4@aar' // runs its own ears on the tablet
     implementation 'com.google.code.gson:gson:2.13.2'
+    for (x in ['core', 'camera2', 'lifecycle', 'view']) implementation "androidx.camera:camera-$x:1.6.2" // the camera
+    implementation('com.google.mediapipe:tasks-vision:1.5.0') { exclude group: 'com.google.ai.edge.litertlm' } // finds your hand, on the tablet
     if (System.getenv('LOCAL')) testImplementation 'com.google.ai.edge.litertlm:litertlm-jvm:0.19.1'
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.22.0'
     testImplementation 'com.microsoft.onnxruntime:onnxruntime:1.22.0'

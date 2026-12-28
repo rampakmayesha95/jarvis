@@ -353,7 +353,7 @@ const spectrum = makeSpectrum({ feed, h, icon, group, page, openSheet, closeShee
   addTasks: list => S.change(list.map(t => logged('add', 'Tasks', t.id, { id: t.id, 'project id': '', title: t.title, 'due date': t.due, priority: 'Normal', done: 'FALSE' }, `Added task from Spectrum: ${t.title}`))).then(() => toast(`Added ${list.length} task${list.length > 1 ? 's' : ''}`), () => toast('This device could not store the tasks.')),
   toDrive: async (file, kind, work) => { const r = await F.upload(file, kind, work); if (kind) { closeSheet(true); location.hash = `#${kind === 'document' ? 'doc' : 'sheet'}/${r.id}`; } } });
 // Every page, and the ones you chose for the bottom bar. More always stays, so nothing can get lost.
-const VERSION = 18; // the same number as in sw.js
+const VERSION = 19; // the same number as in sw.js
 const PAGES = [['today', 'Today', 'today', 'What is due'], ['projects', 'Projects', 'projects', 'Tasks and notes'], ['internships', 'Jobs', 'work', 'Your internship list'], ['ask', 'Ask', 'chat', 'Free AI chat'], ['spectrum', 'Spectrum', 'cap', 'Courses, deadlines and handing in'], ['files', 'Files', 'grid', 'Write and edit Docs and Sheets'], ['learn', 'Learn', 'learn', 'Short lessons']], MOST = 4;
 const inBar = () => { const l = local.get('bar'), ok = Array.isArray(l) ? [...new Set(l)].filter(k => PAGES.some(p => p[0] === k)).slice(0, MOST) : []; return ok.length ? ok : ['today', 'projects', 'internships', 'ask']; };
 const ordered = () => { const b = inBar(); return [...b.map(k => PAGES.find(p => p[0] === k)), ...PAGES.filter(p => !b.includes(p[0]))]; };
@@ -375,10 +375,19 @@ async function update() {
   } catch { toast(navigator.onLine ? 'Could not check. Try again.' : 'You are offline.'); }
 }
 
+// The Android app opens #add/title/date with a task filled in. Nothing is saved until you press Add task.
+function fromApp() {
+  if (state.status === 'signin' || sheet.open || !(projects().length || state.status === 'idle')) return; // signing in comes back to the same link
+  const [title, due] = location.hash.slice(5).split('/').map(x => { try { return decodeURIComponent(x); } catch { return ''; } });
+  history.replaceState(null, '', '#today');
+  setTimeout(() => editTask(null, { title: (title || '').slice(0, 300), 'due date': /^\d{4}-\d\d-\d\d( \d\d:\d\d)?$/.test(due || '') ? due : '' }));
+}
+
 let lastView = '';
 function render() {
   if (dragging) { missed = true; return; } // never pull a card away from under a finger
   missed = false;
+  if (location.hash.startsWith('#add/')) fromApp();
   const [view, id, extra] = (location.hash.slice(1) || 'today').split('/'), at = document.activeElement?.id, sel = at === 'find' ? $('find').selectionStart : null;
   const tab = { project: 'projects', lesson: 'learn', course: 'spectrum', assign: 'spectrum', doc: 'files', sheet: 'files' }[view] || view;
   $('nav').replaceChildren(h('b', { class: 'logo' }, core(1), 'Jarvis'), ...[...ordered(), ['more', 'More', 'more']].map(([k, t, i]) => h('a', { href: '#' + k, id: 'nav-' + k, class: k === 'more' ? 'phone' : inBar().includes(k) ? '' : 'wide', 'aria-label': t, 'aria-current': (tab === k || (k === 'more' && !inBar().includes(tab))) && 'page' }, icon(i), h('span', {}, t))));

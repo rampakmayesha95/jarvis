@@ -17,6 +17,18 @@ public class Rig extends BroadcastReceiver {
 
     @Override public void onReceive(Context c, Intent i) {
         JarvisService.ears = false;
+        if (i.hasExtra("spectrum")) { Spectrum.site = i.getStringExtra("spectrum"); out("Spectrum is " + Spectrum.site); return; }
+        if (i.hasExtra("page")) { c.startActivity(new Intent(c, MainActivity.class).putExtra("page", i.getStringExtra("page")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); return; }
+        if (i.hasExtra("put")) { String[] p = i.getStringExtra("put").split("="); android.content.SharedPreferences.Editor e = Mind.box(c).edit(); if (p[1].matches("true|false")) e.putBoolean(p[0], p[1].equals("true")); else e.putString(p[0], p[1]); e.commit(); Bubble.fresh(c); return; }
+        if (i.hasExtra("photo")) { long t = System.currentTimeMillis(); if (Eye.sight == null) { out("PHOTO no camera page"); return; } out("PHOTO asked"); Eye.sight.accept(p -> { try { Files.write(new File(c.getExternalFilesDir(null), "photo.jpg").toPath(), android.util.Base64.decode(p, 0)); } catch (Exception e) { out("PHOTO FAILED " + e); } out("PHOTO " + p.length() + " letters in " + (System.currentTimeMillis() - t) + " ms, main thread " + (Looper.myLooper() == Looper.getMainLooper())); }); return; }
+        if (i.hasExtra("share")) { // shares a picture to Jarvis the way another app does
+            try { android.net.Uri u = c.getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, new android.content.ContentValues()); try (java.io.OutputStream o = c.getContentResolver().openOutputStream(u)) { o.write(Files.readAllBytes(new File(c.getExternalFilesDir(null), i.getStringExtra("share")).toPath())); }
+                c.startActivity(new Intent(c, Task.class).setAction(Intent.ACTION_SEND).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Exception e) { out("SHARE FAILED " + e); } return; }
+        if (i.hasExtra("hand")) { // finds the hand in photos, the way hand control does
+            new Thread(() -> { try (com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker h = Air.finder(c, com.google.mediapipe.tasks.core.Delegate.CPU)) {
+                long at = 1; for (String n : i.getStringExtra("hand").split(",")) { android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeFile(new File(c.getExternalFilesDir(null), n).getPath()); Palm p = new Palm(); Palm.Now r = null; long t = System.nanoTime(); com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult x = null; for (int k = 0; k < 8; k++) { at += 50; x = h.detectForVideo(new com.google.mediapipe.framework.image.BitmapImageBuilder(b).build(), at); r = Air.read(p, x, b.getWidth() / (float) b.getHeight(), at); }
+                    out("HAND " + n + " found " + x.landmarks().size() + (x.landmarks().isEmpty() ? "" : " finger at " + x.landmarks().get(0).get(8).x() + "," + x.landmarks().get(0).get(8).y() + " ring at " + r.x + "," + r.y + " pinched " + r.pinched) + " in " + (System.nanoTime() - t) / 8000000 + " ms"); }
+            } catch (Throwable e) { out("HAND FAILED " + e); } }).start(); return; }
         String site = i.getStringExtra("site");
         if (site != null) { Mind.site = site; Mind.box(c).edit().putString("key", "test").putBoolean("takeover", true).commit(); }
         if (i.hasExtra("block")) Mind.box(c).edit().putBoolean("chatFilter", true).putStringSet("distracting", new java.util.HashSet<>(java.util.Arrays.asList(i.getStringExtra("block").split(",")))).commit();
